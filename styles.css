@@ -5052,6 +5052,11 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 }
 .vault-code-kanban-column-title > .vault-code-kanban-icon,
 .vault-code-kanban-card-title > .vault-code-kanban-icon { margin-inline-end: 0.35em; }
+.vault-code-kanban-card-title > .vault-code-kanban-icon {
+	inline-size: 1em;
+	justify-content: center;
+}
+.vault-code-kanban-folder-icon { color: var(--text-faint); }
 .vault-code-kanban button.vault-code-kanban-column-title:hover,
 .vault-code-kanban button.vault-code-kanban-card-title:hover { color: var(--text-accent); }
 .vault-code-kanban button.vault-code-kanban-add {
@@ -5267,8 +5272,9 @@ body:not(.native-scrollbars) .vault-code-kanban-menu-list::-webkit-scrollbar-thu
 .vault-code-kanban-column-footer.is-composing > .vault-code-kanban-add,
 .vault-code-kanban-add-column.is-composing > .vault-code-kanban-add { display: none; }
 .vault-code-kanban-column-footer > .vault-code-kanban-compose { margin-top: 2px; }
-.vault-code-kanban-compose.is-top {
-	margin: 0 var(--kanban-card-inset) 8px;
+.vault-code-kanban-list > .vault-code-kanban-compose {
+	flex: none;
+	margin: 0;
 }
 .is-mobile .vault-code-kanban-card-actions > .vault-code-kanban-open-note {
 	color: var(--text-muted);
@@ -5276,24 +5282,6 @@ body:not(.native-scrollbars) .vault-code-kanban-menu-list::-webkit-scrollbar-thu
 /* Drag and drop: the source stays in the layout as a placeholder slot while a lifted clone follows the pointer. */
 .vault-code-kanban-rail, .vault-code-kanban-list { position: relative; }
 .vault-code-kanban-card { cursor: grab; }
-.vault-code-kanban-folder-card > .vault-code-kanban-card-body {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-.vault-code-kanban-folder-card .vault-code-kanban-card-title {
-	flex: 1;
-	min-width: 0;
-}
-.vault-code-kanban-folder-icon {
-	display: flex;
-	flex: none;
-	color: var(--text-faint);
-}
-.vault-code-kanban-folder-icon svg {
-	width: 15px;
-	height: 15px;
-}
 .is-mobile .vault-code-kanban-card { cursor: auto; -webkit-touch-callout: none; user-select: none; }
 /* Scoped to the view so it outranks every control's own cursor on specificity alone. */
 .workspace-leaf-content > .view-content.vault-code-kanban.is-kanban-dragging,

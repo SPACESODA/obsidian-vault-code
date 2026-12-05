@@ -33,6 +33,47 @@ export function onIconizeLoaded(app: App, listener: () => void): () => void {
 	return () => events.off("allIconsLoaded", listener);
 }
 
+/** Iconize has no per-file change event. Watch its decorations in the File explorer. */
+export function observeIconizeExplorer(app: App, onChange: (paths: ReadonlySet<string>) => void): () => void {
+	const observers = new Map<HTMLElement, MutationObserver>();
+	const iconSelector = ".iconize-icon";
+	const sync = () => {
+		const leaves = iconize(app)?.api ? app.workspace.getLeavesOfType("file-explorer") : [];
+		const containers = new Set(leaves.map(leaf => leaf.view.containerEl));
+		for (const [container, observer] of observers) {
+			if (containers.has(container)) continue;
+			observer.disconnect();
+			observers.delete(container);
+		}
+		for (const container of containers) {
+			if (observers.has(container)) continue;
+			const win = container.win as Window & { MutationObserver: typeof MutationObserver };
+			const observer = new win.MutationObserver(records => {
+				const paths = new Set<string>();
+				for (const record of records) {
+					if (record.target.nodeType !== 1) continue;
+					const target = record.target as Element;
+					const touchesIcon = target.closest(iconSelector) || [...record.addedNodes, ...record.removedNodes]
+						.some(node => node.nodeType === 1 && (node as Element).matches(iconSelector));
+					if (!touchesIcon) continue;
+					const path = target.closest(".nav-file-title[data-path], .nav-folder-title[data-path]")?.getAttribute("data-path");
+					if (path) paths.add(path);
+				}
+				if (paths.size) onChange(paths);
+			});
+			observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["title", "style"] });
+			observers.set(container, observer);
+		}
+	};
+	const layout = app.workspace.on("layout-change", sync);
+	sync();
+	return () => {
+		app.workspace.offref(layout);
+		for (const observer of observers.values()) observer.disconnect();
+		observers.clear();
+	};
+}
+
 /** Matches Iconize's own shortcode rule: the identifier, a name of word characters, the identifier again. */
 export function iconShortcodes(text: string, identifier = ":"): Array<{ index: number; length: number; name: string }> {
 	if (!identifier) return [];
@@ -87,16 +128,17 @@ export function pathIcon(app: App, path: string, folder: boolean): { name: strin
 }
 
 /** Draws an Iconize icon, or an emoji Iconize stores as plain text, at the start of `parent`. */
-export function prependPathIcon(app: App, parent: HTMLElement, icon: { name: string; color?: string }): void {
+export function prependPathIcon(app: App, parent: HTMLElement, icon: { name: string; color?: string }): boolean {
 	const api = iconize(app)?.api;
-	if (!api) return;
+	if (!api) return false;
 	const span = createSpan({ cls: "vault-code-kanban-icon", attr: { "aria-hidden": "true", "data-icon": icon.name } });
 	const svg = iconSvg(api, parent.doc, icon.name);
 	if (svg) span.appendChild(svg);
 	else if (/^\p{Extended_Pictographic}/u.test(icon.name)) span.setText(icon.name);
-	else return;
+	else return false;
 	if (icon.color) span.setCssProps({ color: icon.color });
 	parent.prepend(span);
+	return true;
 }
 
 /**

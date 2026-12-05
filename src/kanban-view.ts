@@ -4,7 +4,7 @@ import { createCustomMenu } from "./custom-menu";
 import { nameWithoutTooltip } from "./dom-label";
 import { cardCover, cardExcerpt, cardExcerptLines, cardInline, replaceCardExcerpt, type CardExcerptLine, type CardInline } from "./kanban-excerpt";
 import { KANBAN_FILENAME, boardRelativePath, readKanbanFile, readKanbanDisplayOption, readKanbanUnsorted, writeKanbanDisplayOption, writeKanbanFile, writeKanbanUnsorted, type KanbanOrder, type KanbanOrders, type KanbanUnsorted } from "./kanban-file";
-import { onIconizeLoaded, pathIcon, prependPathIcon, renderIconShortcodes } from "./iconize";
+import { observeIconizeExplorer, onIconizeLoaded, pathIcon, prependPathIcon, renderIconShortcodes } from "./iconize";
 import { IMAGE_EXTENSIONS } from "./unlinked-media-modal";
 
 export const KANBAN_VIEW = "vault-code-kanban";
@@ -213,7 +213,8 @@ export class KanbanView extends ItemView {
 			this.titleKeys = new WeakMap();
 			this.scheduleRefresh();
 		}));
-		// Iconize has no change event, so pick up icons set elsewhere when the board comes back into focus.
+		this.register(observeIconizeExplorer(this.app, paths => this.updateTitleIcons(paths)));
+		// Pick up changes made elsewhere when the board comes back into focus.
 		this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { if (leaf === this.leaf) this.updateTitleIcons(); }));
 	}
 
@@ -735,12 +736,17 @@ export class KanbanView extends ItemView {
 		list.append(...rows);
 	}
 
-	private updateTitleIcons(): void {
+	private updateTitleIcons(paths?: ReadonlySet<string>): void {
 		const board = this.board;
 		for (const [folder, { title, label }] of this.columnElements) {
+			if (paths && !paths.has(folder.path)) continue;
 			if (folder !== board && this.setTitle(title, folder.name, folder.path, true)) label.setText(folder.name);
 		}
+		for (const [folder, { title }] of this.folderCards) {
+			if (!paths || paths.has(folder.path)) this.setTitle(title, folder.name, folder.path, true);
+		}
 		for (const file of this.cardElements.keys()) {
+			if (paths && !paths.has(file.path)) continue;
 			const title = this.inlineFields.get(file)?.title;
 			if (title) this.setTitle(title, file.basename, file.path);
 		}
@@ -753,7 +759,12 @@ export class KanbanView extends ItemView {
 		if (this.titleKeys.get(button) === key) return false;
 		this.titleKeys.set(button, key);
 		button.setText(text);
-		if (icon) prependPathIcon(this.app, button, icon);
+		const hasIcon = icon && prependPathIcon(this.app, button, icon);
+		if (folder && !hasIcon && button.hasClass("vault-code-kanban-card-title")) {
+			const fallback = button.createSpan({ cls: "vault-code-kanban-icon vault-code-kanban-folder-icon", attr: { "aria-hidden": "true" } });
+			setIcon(fallback, "folder");
+			button.prepend(fallback);
+		}
 		return true;
 	}
 
@@ -785,13 +796,14 @@ export class KanbanView extends ItemView {
 			list.dataset.path = folder.path;
 			const top = list.scrollTop;
 			let next = list.firstElementChild;
+			if (next?.hasClass("vault-code-kanban-compose")) next = next.nextElementSibling;
 			for (const item of column.cards) {
 				let card: HTMLElement;
 				if (item instanceof TFolder) {
 					subfolders.add(item);
 					const elements = this.folderCards.get(item) ?? this.createFolderCard(list, item);
 					card = elements.card;
-					if (elements.title.textContent !== item.name) elements.title.setText(item.name);
+					this.setTitle(elements.title, item.name, item.path, true);
 				} else {
 					files.add(item);
 					card = this.cardElements.get(item) ?? this.createCard(list, item);
@@ -847,10 +859,7 @@ export class KanbanView extends ItemView {
 		}
 		const list = section.createDiv({ cls: "vault-code-kanban-list" });
 		const footer = section.createDiv({ cls: "vault-code-kanban-column-footer" });
-		addTop.onclick = () => this.compose(section, t("kanbanCardTitle"), name => this.create(folder, name, true, "first"), form => {
-			form.addClass("is-top");
-			list.before(form);
-		});
+		addTop.onclick = () => this.compose(list, t("kanbanCardTitle"), name => this.create(folder, name, true, "first"), true);
 		this.addButton(footer, t("kanbanAddCard"), () => this.compose(footer, t("kanbanCardTitle"), name => this.create(folder, name, true, "last")));
 		this.headerSizes?.observe(header);
 		const elements = { section, title, label, count, list };
@@ -859,15 +868,9 @@ export class KanbanView extends ItemView {
 	}
 
 	private createFolderCard(list: HTMLElement, folder: TFolder): { card: HTMLElement; title: HTMLButtonElement } {
-		const card = list.createDiv({ cls: "vault-code-kanban-card vault-code-kanban-folder-card" });
+		const card = list.createDiv({ cls: "vault-code-kanban-card" });
 		const body = card.createDiv({ cls: "vault-code-kanban-card-body" });
-		const icon = body.createSpan({ cls: "vault-code-kanban-folder-icon", attr: { "aria-hidden": "true" } });
-		setIcon(icon, "folder");
-		const title = body.createEl("button", {
-			cls: "vault-code-kanban-card-title",
-			text: folder.name,
-			attr: { type: "button" },
-		});
+		const title = this.createCardTitle(body, folder.name);
 		this.inlineFields.set(folder, { title });
 		title.onclick = () => this.editCardTitle(folder);
 		this.createCardActions(card, event => this.folderCardMenu(event, folder));
@@ -877,14 +880,14 @@ export class KanbanView extends ItemView {
 		return elements;
 	}
 
+	private createCardTitle(body: HTMLElement, text: string): HTMLButtonElement {
+		return body.createEl("button", { cls: "vault-code-kanban-card-title", text, attr: { type: "button" } });
+	}
+
 	private createCard(list: HTMLElement, file: TFile): HTMLElement {
 		const card = list.createDiv({ cls: "vault-code-kanban-card" });
 		const body = card.createDiv({ cls: "vault-code-kanban-card-body" });
-		const title = body.createEl("button", {
-			cls: "vault-code-kanban-card-title",
-			text: file.basename,
-			attr: { type: "button" },
-		});
+		const title = this.createCardTitle(body, file.basename);
 		const editTitle = () => this.editCardTitle(file);
 		title.onclick = editTitle;
 
@@ -933,13 +936,13 @@ export class KanbanView extends ItemView {
 		parent: HTMLElement,
 		label: string,
 		submit: (name: string) => Promise<TFile | void>,
-		place?: (form: HTMLFormElement) => void,
+		atStart = false,
 	): void {
 		if (this.busy || this.stopDrag || !parent.isConnected || this.isEditing()) return;
 		this.refreshGeneration++;
 		const form = parent.createEl("form", { cls: "vault-code-kanban-compose" });
 		parent.addClass("is-composing");
-		place?.(form);
+		if (atStart) parent.prepend(form);
 		const input = form.createEl("input", { attr: { type: "text", placeholder: label, required: "", enterkeyhint: "done" } });
 		nameWithoutTooltip(form, input, label);
 		const cancel = form.createEl("button", { text: t("modalButtonCancel"), attr: { type: "button" } });

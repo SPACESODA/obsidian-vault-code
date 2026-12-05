@@ -32,3 +32,42 @@ test('custom rules match like Iconize: regex or plain text, on the name or the f
   assert.equal(iconRuleMatches({ rule: '^Board', useFilePath: true }, 'Board/Testing.md'), true);
   assert.equal(iconRuleMatches({ rule: '[draft' }, 'notes/[draft] plan.md'), true);
 });
+
+test('explorer icon additions, edits, and removals report the affected paths and release the observer', () => {
+  const { observeIconizeExplorer } = module.exports;
+  let observer;
+  let onLayout;
+  const layoutRef = {};
+  class Observer {
+    constructor(callback) { this.callback = callback; observer = this; }
+    observe(container) { this.container = container; }
+    disconnect() { this.disconnected = true; }
+  }
+  const containerEl = { win: { MutationObserver: Observer } };
+  let leaves = [{ view: { containerEl } }];
+  const app = {
+    plugins: { getPlugin: () => ({ api: {} }) },
+    workspace: {
+      getLeavesOfType: () => leaves,
+      on(event, callback) { assert.equal(event, 'layout-change'); onLayout = callback; return layoutRef; },
+      offref(ref) { assert.equal(ref, layoutRef); onLayout = undefined; },
+    },
+  };
+  const changed = [];
+  const stop = observeIconizeExplorer(app, paths => changed.push([...paths]));
+  assert.equal(observer.container, containerEl);
+  const row = path => ({ nodeType: 1, getAttribute: () => path, closest: selector => selector === '.iconize-icon' ? null : row(path) });
+  const icon = path => ({ nodeType: 1, matches: selector => selector === '.iconize-icon', closest: selector => selector === '.iconize-icon' ? true : row(path) });
+  observer.callback([
+    { target: row('Ideas/Folder'), addedNodes: [icon('Ideas/Folder')], removedNodes: [] },
+    { target: icon('Ideas/Folder'), addedNodes: [], removedNodes: [] },
+    { target: row('Ideas/Note.md'), addedNodes: [], removedNodes: [icon('Ideas/Note.md')] },
+    { target: row('Ideas/Unrelated.md'), addedNodes: [], removedNodes: [] },
+  ]);
+  assert.deepEqual(changed, [['Ideas/Folder', 'Ideas/Note.md']]);
+  leaves = [];
+  onLayout();
+  assert.ok(observer.disconnected);
+  stop();
+  assert.equal(onLayout, undefined);
+});
