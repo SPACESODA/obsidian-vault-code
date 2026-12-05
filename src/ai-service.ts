@@ -3,6 +3,7 @@ import type VaultCodePlugin from "./main";
 import { t } from "./i18n";
 import { type AIConnection, type DirectMessage, isConnectionProvider, connectionSecretId, buildDirectRequest, validateConnection, endpointUrl, modelReplyText, ModelEventParser } from "./ai-connections";
 import { aiHttpRequest } from "./ai-http";
+import { buildChatTitlePrompt, parseChatTitle } from "./ai-chat-title";
 import type { WebPageContext } from "./ai-web-context";
 
 const MAX_AGENT_INSTRUCTION_LENGTH = 10_000;
@@ -133,6 +134,7 @@ export type AIProvider = CLIProvider | `connection:${string}`;
 export type ReasoningEffort = "auto" | "low" | "medium" | "high";
 
 export interface SendMessageOptions {
+	titleOnly?: boolean;
 	webPage?: WebPageContext;
 	/** The prompt already includes its quoted context; retain source fields only for reviewed edits. */
 	contextInPrompt?: boolean;
@@ -1325,7 +1327,8 @@ export class AIService {
 				(canEdit ? 'When the user asks to edit the attached note, briefly explain your proposed change, then include the COMPLETE replacement of the attached context in a fenced vault-code-edit block containing a JSON object with one string field "content". The user must review and apply it. Only propose edits to the attached note.' : "Respond in Markdown. Do not emit edit proposals.");
 			const prompt = await this.buildEffectivePrompt(options);
 			const history = (options.history || []).filter((m) => m.content.trim()).map((m) => ({ role: m.role, content: m.content }));
-			const fullText = await this.requestDirectModel(connection, model, [...history, { role: "user", content: prompt }], system,
+			const fullText = await this.requestDirectModel(connection, model, [...history, { role: "user", content: prompt }],
+				options.titleOnly ? "Generate a concise title from the supplied transcript. Return only the requested JSON." : system,
 				controller.signal, (delta) => options.onDelta?.(delta));
 			if (!controller.signal.aborted) options.onDone?.(fullText);
 		})().catch((error: unknown) => {
@@ -1525,6 +1528,7 @@ export class AIService {
 	}
 
 	private async buildEffectivePrompt(options: SendMessageOptions, forCli = false): Promise<string> {
+		if (options.titleOnly) return options.prompt;
 		let effectivePrompt = options.prompt.trim();
 
 		// Chat history transcript (available whether entire vault is on or off)
@@ -1622,6 +1626,50 @@ export class AIService {
 		return "";
 	}
 
+	private async createTitleWorkspace(): Promise<{ directory: string; dispose: () => void }> {
+		if (!Platform.isDesktop) throw new Error("Desktop runtime required.");
+		const fs = await import("fs");
+		const os = await import("os");
+		const path = await import("path");
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "vault-code-title-"));
+		return { directory, dispose: () => {
+			try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* Keep request completion independent of cleanup. */ }
+		} };
+	}
+
+	public generateChatTitle(
+		messages: readonly DirectMessage[],
+		provider: AIProvider,
+		model: string,
+		signal: AbortSignal,
+	): Promise<string | undefined> {
+		if (!this.isAvailable() || signal.aborted) return Promise.resolve(undefined);
+		return new Promise(resolve => {
+			let handle: AIProcessHandle | undefined;
+			const finish = (title?: string) => {
+				window.clearTimeout(timeout);
+				signal.removeEventListener("abort", cancel);
+				resolve(title);
+			};
+			const cancel = () => {
+				handle?.kill();
+				finish();
+			};
+			const timeout = window.setTimeout(cancel, 30_000);
+			signal.addEventListener("abort", cancel, { once: true });
+			handle = this.sendMessage({
+				titleOnly: true,
+				prompt: buildChatTitlePrompt(messages),
+				provider,
+				model,
+				mode: "safe",
+				scope: "active-note",
+				onDone: response => finish(parseChatTitle(response)),
+				onError: () => finish(),
+			});
+		});
+	}
+
 	public sendMessage(options: SendMessageOptions): AIProcessHandle {
 		if (!this.isAvailable()) return { kill: () => {} };
 		const target = options.provider || this.plugin?.settings.aiProvider || "antigravity";
@@ -1630,6 +1678,7 @@ export class AIService {
 		options = { ...options, model: selectedModel === "default" || selectedModel === "auto" ? undefined : selectedModel };
 		let isKilled = false;
 		let spawned: SpawnedProcess | null = null;
+		let cleanTitleWorkspace: (() => void) | undefined;
 		let activeConversationId = options.conversationId;
 
 		const handle: AIProcessHandle = {
@@ -1678,7 +1727,13 @@ export class AIService {
 				return;
 			}
 
-			const vaultPath = this.getVaultPath() || "";
+			let vaultPath = this.getVaultPath() || "";
+			if (options.titleOnly) {
+				const workspace = await this.createTitleWorkspace();
+				cleanTitleWorkspace = workspace.dispose;
+				if (isKilled) return;
+				vaultPath = workspace.directory;
+			}
 			const env = this.getEnv();
 			const effectivePrompt = await this.buildEffectivePrompt(options, true);
 
@@ -1881,7 +1936,7 @@ export class AIService {
 					cwd: vaultPath,
 					env,
 					windowsHide: true,
-					shell: Platform.isWin,
+					shell: Platform.isWin && !options.titleOnly,
 				});
 			} catch (err) {
 				options.onError?.(err instanceof Error ? err : new Error(String(err)));
@@ -2017,6 +2072,7 @@ export class AIService {
 			});
 
 			spawned.on("close", (code) => {
+				cleanTitleWorkspace?.();
 				this.activeChats.delete(handle);
 				if (isKilled || finished) return;
 
@@ -2057,7 +2113,12 @@ export class AIService {
 			spawned.stdin?.end();
 		})().catch((err: unknown) => {
 			if (!isKilled) options.onError?.(err instanceof Error ? err : new Error(String(err)));
-		}).finally(() => { if (!spawned) this.activeChats.delete(handle); });
+		}).finally(() => {
+			if (!spawned) {
+				cleanTitleWorkspace?.();
+				this.activeChats.delete(handle);
+			}
+		});
 
 		return handle;
 	}

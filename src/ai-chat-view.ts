@@ -2,6 +2,7 @@ import {
 	ItemView,
 	WorkspaceLeaf,
 	setIcon,
+	getIcon,
 	Notice,
 	TFile,
 	ToggleComponent,
@@ -25,6 +26,7 @@ import { AIChatHistoryModal } from "./ai-history-modal";
 import { createCustomMenu } from "./custom-menu";
 import { isConnectionProvider, connectionProvider, extractEditProposal } from "./ai-connections";
 import { AIEditReviewModal } from "./ai-edit-review";
+import { CHAT_TITLE_LIMIT } from "./ai-chat-title";
 import { chatErrorContent, isChatPermissionError } from "./ai-chat-feedback";
 import { renderChatMarkdown, disposeChatMarkdown } from "./ai-chat-markdown";
 import { type SelectionQuote, selectionLabel, quoteMessage, captureSelection, webPageMessage } from "./ai-selection";
@@ -156,6 +158,9 @@ export class AIChatView extends ItemView {
 	// Active chat file in vault
 	private currentChatFile: TFile | null = null;
 	private currentChatTitle = t("aiChatNewChat");
+	private autoTitlePending = true;
+	private titleRequest?: AbortController;
+	private aiTitleButton?: HTMLButtonElement;
 
 	// Context pinning state
 	private pinnedContextFile: TFile | null = null;
@@ -208,6 +213,7 @@ export class AIChatView extends ItemView {
 
 	public deactivate(): void {
 		this.chatLoadId++;
+		this.cancelTitleRequest();
 		this.modelLoadId++;
 		this.modelPicker?.modal.close();
 		this.modelPicker = undefined;
@@ -355,6 +361,18 @@ export class AIChatView extends ItemView {
 
 		const actionsEl = headerEl.createDiv({ cls: "vault-code-chat-header-actions" });
 
+		this.aiTitleButton = actionsEl.createEl("button", {
+			cls: "clickable-icon vault-code-chat-header-btn",
+			attr: { type: "button", "aria-label": t("aiChatRenameWithAI") },
+		});
+		setIcon(this.aiTitleButton, getIcon("wand-sparkles") ? "wand-sparkles" : "sparkles");
+		this.aiTitleButton.hide();
+		this.aiTitleButton.onclick = () => {
+			void this.generateChatTitle(this.messages.map(({ role, content }) => ({
+				role, content: role === "assistant" ? extractEditProposal(content)?.explanation ?? content : content,
+			})), this.selectedProvider, this.selectedModel, true);
+		};
+
 		// 1. Open as Note button (hidden until note is created)
 		this.openNoteBtnEl = actionsEl.createEl("button", {
 			cls: "clickable-icon vault-code-chat-header-btn",
@@ -381,19 +399,73 @@ export class AIChatView extends ItemView {
 		newChatBtn.addEventListener("click", () => this.startNewChat());
 	}
 
+	private cancelTitleRequest(): void {
+		this.titleRequest?.abort();
+		this.titleRequest = undefined;
+		if (this.aiTitleButton) this.aiTitleButton.disabled = false;
+	}
+
+	private async generateChatTitle(
+		messages: readonly Pick<ChatMessage, "role" | "content">[],
+		provider: AIProvider,
+		model: string,
+		manual = false,
+	): Promise<void> {
+		const file = this.currentChatFile;
+		if (!file || !this.isEnabled() || this.isEditingTitle || this.titleRequest || !messages.some(message => message.content.trim())) return;
+		if (!manual && !this.autoTitlePending) return;
+		this.autoTitlePending = false;
+		const expected = this.currentChatTitle;
+		const defaultTitle = t("aiChatNewChat");
+		const request = new AbortController();
+		this.titleRequest = request;
+		if (this.aiTitleButton) this.aiTitleButton.disabled = true;
+		const current = () => !request.signal.aborted && this.isEnabled() &&
+			this.currentChatFile === file && this.currentChatTitle === expected;
+		try {
+			const title = await this.plugin.aiService.generateChatTitle(messages, provider, model, request.signal);
+			if (!current()) return;
+			if (title === expected) return;
+			const saved = title && await this.saveChatTitle(file, title,
+				value => current() && (value === expected || (typeof value !== "string" && expected === defaultTitle)));
+			if (!saved && manual && current()) new Notice(t("aiChatTitleFailed"));
+		} catch {
+			if (manual && current()) new Notice(t("aiChatTitleFailed"));
+		} finally {
+			if (this.titleRequest === request) this.cancelTitleRequest();
+		}
+	}
+
+	private saveChatTitle(file: TFile, title: string, canApply?: (current: unknown) => boolean): Promise<boolean> {
+		const saved = this.chatSaveTask.then(async () => {
+			const updated = await this.plugin.aiStorage.updateChatTitle(file, title, canApply);
+			if (updated && this.currentChatFile === file && this.isEnabled()) {
+				this.currentChatTitle = title;
+				this.headerTitleEl?.setText(title);
+				if (this.headerTitleEl) this.headerTitleEl.title = `${title} (${t("aiChatRenameChat")})`;
+			}
+			return updated;
+		});
+		this.chatSaveTask = saved.then(() => undefined).catch(error => { console.error("Vault Code: Failed to update chat title", error); });
+		return saved;
+	}
+
 	private startEditingChatTitle(): void {
 		if (this.isEditingTitle || !this.currentChatFile) return;
+		this.cancelTitleRequest();
+		this.autoTitlePending = false;
 		this.isEditingTitle = true;
 
+		const file = this.currentChatFile;
 		const currentTitle = this.currentChatTitle;
 		this.headerTitleEl.hide();
 
 		const input = this.titleWrapperEl.createEl("input", {
 			type: "text",
 			cls: "vault-code-chat-title-input",
-			value: currentTitle.slice(0, 70),
+			value: currentTitle.slice(0, CHAT_TITLE_LIMIT),
 			attr: {
-				maxlength: "70",
+				maxlength: String(CHAT_TITLE_LIMIT),
 				spellcheck: "false",
 				autocomplete: "off",
 			},
@@ -408,23 +480,18 @@ export class AIChatView extends ItemView {
 			finished = true;
 			this.isEditingTitle = false;
 
-			const newTitle = input.value.trim().slice(0, 70);
+			const newTitle = input.value.trim().slice(0, CHAT_TITLE_LIMIT);
 			input.remove();
 			this.headerTitleEl.show();
 
-			if (save && newTitle && newTitle !== currentTitle && this.currentChatFile) {
-				this.currentChatTitle = newTitle;
-				this.headerTitleEl.setText(newTitle);
-				this.headerTitleEl.title = `${newTitle} (${t("aiChatRenameChat")})`;
-				try {
-					await this.plugin.aiStorage.updateChatTitle(this.currentChatFile, newTitle);
-				} catch (err) {
-					console.error("Vault Code: Failed to update chat title", err);
-				}
+			if (save && newTitle && newTitle !== currentTitle && this.currentChatFile === file) {
+				try { await this.saveChatTitle(file, newTitle); }
+				catch { new Notice(t("aiChatTitleFailed")); }
 			}
 		};
 
 		input.addEventListener("keydown", (e: KeyboardEvent) => {
+			if (e.isComposing) return;
 			if (e.key === "Enter") {
 				e.preventDefault();
 				void finish(true);
@@ -1128,6 +1195,8 @@ export class AIChatView extends ItemView {
 	public async loadChatFromFile(file: TFile): Promise<void> {
 		if (!this.isEnabled()) return;
 		const loadId = ++this.chatLoadId;
+		this.cancelTitleRequest();
+		this.autoTitlePending = false;
 		this.safeRequest = null;
 		this.stopGenerating();
 		this.pendingQuote = null;
@@ -1204,6 +1273,7 @@ export class AIChatView extends ItemView {
 			this.updateModeBtnLabel();
 			this.updateContextChip();
 			this.openNoteBtnEl?.show();
+			this.aiTitleButton?.show();
 
 			this.renderMessages();
 			this.inputEl?.focus();
@@ -1217,6 +1287,8 @@ export class AIChatView extends ItemView {
 	public startNewChat(): void {
 		if (!this.isEnabled()) return;
 		this.chatLoadId++;
+		this.cancelTitleRequest();
+		this.autoTitlePending = true;
 		this.safeRequest = null;
 		this.stopGenerating();
 		this.pendingQuote = null;
@@ -1234,6 +1306,7 @@ export class AIChatView extends ItemView {
 		this.headerTitleEl?.removeAttribute("title");
 		this.headerTitleEl?.removeClass("is-editable");
 		this.openNoteBtnEl?.hide();
+		this.aiTitleButton?.hide();
 		this.chatScope = this.plugin.settings.aiScope || "active-note";
 		this.mode = this.plugin.settings.aiMode || "safe";
 		this.selectedProvider = this.plugin.settings.aiProvider || "antigravity";
@@ -1656,6 +1729,10 @@ export class AIChatView extends ItemView {
 				this.finishGenerating();
 
 				void this.persistChat();
+				void this.generateChatTitle([
+					{ role: "user", content: text },
+					{ role: "assistant", content: proposal ? proposal.explanation : fullText },
+				], requestProvider, requestModel);
 			},
 			onError: (err: Error) => {
 				if (submission !== this.submissionId || !this.isGenerating) return;
@@ -1710,7 +1787,7 @@ export class AIChatView extends ItemView {
 
 	private async ensureSubmittedChatFile(title: string, submission: number, submittedMessages: ChatMessage[]): Promise<void> {
 		if (!this.currentChatFile) {
-			this.currentChatTitle = (submittedMessages.find(message => message.role === "user")?.content ?? title).slice(0, 50);
+			this.currentChatTitle = Array.from(title).slice(0, 50).join("");
 			const folder = this.plugin.settings.aiChatFolder || "agent-chats";
 			const metadata: ChatMetadata = {
 				title: this.currentChatTitle, created: this.plugin.aiStorage.formatDateTime(),
@@ -1751,6 +1828,7 @@ export class AIChatView extends ItemView {
 					this.headerTitleEl.addClass("is-editable");
 				}
 				this.openNoteBtnEl?.show();
+				this.aiTitleButton?.show();
 			} catch (e) {
 				console.error("Vault Code: Failed to create chat note", e);
 			} finally {

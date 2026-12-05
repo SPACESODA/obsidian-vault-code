@@ -58,6 +58,7 @@ const OBSIDIAN_STUB = `
 	export const Platform = { isDesktop: true, isMacOS: true, isWin: false };
 	globalThis.__ChatPlatform = Platform;
 	export const setIcon = () => {};
+	export const getIcon = () => null;
 	export const Notice = class {};
 	export const debounce = (fn) => fn;
 	export const MarkdownRenderer = { render: async () => {} };
@@ -636,15 +637,16 @@ test("an older chat load cannot replace a more recently opened conversation", as
 	assert.equal(view.messages[0].content, "Latest");
 });
 
-function chatFixHarness({read=async()=> 'Attached text',create}={}) {
-  const saves=[],requests=[],rendered=[];
+function chatFixHarness({read=async()=> 'Attached text',create,generateTitle=async()=>undefined}={}) {
+  const saves=[],requests=[],rendered=[],titleWrites=[];
   const note=new globalThis.__TestTFile('Note/test.md');note.name='test.md';
   const history=new globalThis.__TestTFile('agent-chats/test.md');
   const plugin={settings:{aiProvider:'antigravity',aiProviderLastModel:{antigravity:'chosen-model'},aiMode:'safe',aiScope:'active-note',aiReasoningEffort:'auto',aiChatFolder:'agent-chats',aiConnections:[]},
     isPathIgnored:()=>false,saveSettings:async()=>{},
     aiStorage:{formatDateTime:()=> '2026-10-27T12:00:00',updateChatNote:async(file,metadata,messages)=>{saves.push({file,metadata,messages});},
-      createChatNote:create||(async()=>history),updateChatModel:async()=>{}},
-    aiService:{getModelsForProvider:async()=>[{id:'default',displayName:'Agent default'}],sendMessage:options=>{requests.push(options);return {kill(){}};}}};
+      createChatNote:create||(async()=>history),updateChatModel:async()=>{},
+      updateChatTitle:async(file,title,guard)=>{if(guard&&!guard(view.currentChatTitle))return false;titleWrites.push({file,title});return true;}},
+    aiService:{generateChatTitle:generateTitle,getModelsForProvider:async()=>[{id:'default',displayName:'Agent default'}],sendMessage:options=>{requests.push(options);return {kill(){}};}}};
   const view=new AIChatView({},plugin);
   function element(options={}) {
     const children=[];const el={children,attributes:{...options.attr},cls:options.cls||'',empty(){children.length=0;},remove(){},
@@ -658,7 +660,7 @@ function chatFixHarness({read=async()=> 'Attached text',create}={}) {
   view.currentChatFile=history;
   for(const name of ['renderSelectionQuote','updateVaultToggleState','updateContextChip','autoResizeTextarea','updateSendButtonState','renderMessageBubble','scrollToBottom','updateProviderBtnLabel','updateModelBtnLabel','updateEffortBtn','updateModeBtnLabel','renderMessages'])view[name]=()=>{};
   view.renderMessageBody=async text=>{rendered.push(text);};view.scheduleStreamingRender=()=>{};
-  return {view,plugin,saves,requests,rendered,note,history};
+  return {view,plugin,saves,requests,rendered,note,history,titleWrites};
 }
 
 test('Stop persists the user request and partial response and rejects late callbacks',async()=>{
@@ -807,4 +809,40 @@ test('deactivating chat closes its picker and blocks late model results', async 
   assert.equal(closed, 1);
   assert.equal(h.view.loadingProvider, null);
   assert.ok(!h.view.availableModels.some(model => model.id === 'late-model'));
+});
+
+test('first successful reply requests one relevant title without blocking the chat', async () => {
+  let finishTitle;
+  const generated=[];
+  const h=chatFixHarness({generateTitle:(messages,provider,model)=>new Promise(resolve=>{generated.push({messages,provider,model});finishTitle=resolve;})});
+  await h.view.handleSubmit();
+  h.requests[0].onDone('The release script builds and uploads the plugin.');
+  assert.equal(h.view.isGenerating,false);
+  assert.deepEqual(generated,[{messages:[{role:'user',content:'Explain this note'},{role:'assistant',content:'The release script builds and uploads the plugin.'}],provider:'antigravity',model:'chosen-model'}]);
+  finishTitle('Plugin release workflow');
+  await Promise.resolve();
+  await h.view.chatSaveTask;
+  assert.deepEqual(h.titleWrites,[{file:h.history,title:'Plugin release workflow'}]);
+  assert.equal(h.view.currentChatTitle,'Plugin release workflow');
+  await h.view.generateChatTitle([{role:'user',content:'Follow-up'}],'antigravity','chosen-model');
+  assert.equal(generated.length,1);
+});
+
+test('late generated titles are dropped when cancelled or when the title has changed', async () => {
+  let finish;
+  const h=chatFixHarness({generateTitle:(_messages,_provider,_model,signal)=>new Promise(resolve=>{finish={resolve,signal};})});
+  const messages=[{role:'user',content:'Summarize the plan'}];
+  const old=h.view.generateChatTitle(messages,'antigravity','default',true);
+  h.view.cancelTitleRequest();
+  assert.equal(finish.signal.aborted,true);
+  finish.resolve('Old suggestion');
+  await old;
+  assert.equal(h.titleWrites.length,0);
+
+  const pending=h.view.generateChatTitle(messages,'antigravity','default',true);
+  h.view.currentChatTitle='My own title';
+  finish.resolve('AI title');
+  await pending;
+  assert.equal(h.titleWrites.length,0);
+  assert.equal(h.view.currentChatTitle,'My own title');
 });

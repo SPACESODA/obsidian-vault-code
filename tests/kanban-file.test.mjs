@@ -7,7 +7,7 @@ const { outputFiles } = await build({
 });
 const module = { exports: {} };
 new Function('module', 'exports', outputFiles[0].text)(module, module.exports);
-const { boardRelativePath, readKanbanCovers, readKanbanFile, readKanbanUnsorted, relativeKanbanOrder, writeKanbanCovers, writeKanbanFile, writeKanbanUnsorted } = module.exports;
+const { boardRelativePath, readKanbanDisplayOption, readKanbanFile, readKanbanUnsorted, relativeKanbanOrder, writeKanbanDisplayOption, writeKanbanFile, writeKanbanUnsorted } = module.exports;
 
 test('legacy order becomes portable and keeps root cards under the empty column key', () => {
   const order = relativeKanbanOrder('Projects/Launch', {
@@ -76,14 +76,35 @@ test('a damaged order file keeps the board working: bad entries are skipped, nam
 });
 
 test('cover images default on and only an explicit false turns them off', () => {
-  assert.equal(readKanbanCovers(undefined), true);
-  assert.equal(readKanbanCovers('no'), true);
-  assert.equal(readKanbanCovers(false), false);
+  assert.equal(readKanbanDisplayOption(undefined), true);
+  assert.equal(readKanbanDisplayOption('no'), true);
+  assert.equal(readKanbanDisplayOption(false), false);
   const board = readKanbanFile(JSON.stringify({ version: 1, columns: ['Todo'], cards: { Todo: ['A.md'] }, unsorted: { position: 'first' } }));
-  const off = readKanbanFile(writeKanbanCovers(board, false));
+  const off = readKanbanFile(writeKanbanDisplayOption(board, "covers", false));
   assert.equal(off.covers, false);
   assert.deepEqual([off.columns, off.cards.Todo, off.unsorted], [['Todo'], ['Todo/A.md'], { position: 'first' }]);
-  const on = writeKanbanCovers(off, true);
+  const on = writeKanbanDisplayOption(off, "covers", true);
   assert.equal('covers' in JSON.parse(on), false);
   assert.deepEqual(JSON.parse(on).unsorted, { position: 'first' });
+});
+
+test('folder and note cards share one persisted order', () => {
+  const order = { columns: ['Todo', 'Done'], cards: { Todo: ['Todo/Research', 'Todo/Draft.md'], Done: ['Done/Archive'] } };
+  const saved = writeKanbanFile(order);
+  assert.deepEqual(JSON.parse(saved).cards, { Todo: ['Research', 'Draft.md'], Done: ['Archive'] });
+  const reopened = readKanbanFile(saved);
+  assert.deepEqual(reopened.cards.Todo, order.cards.Todo);
+  assert.deepEqual(reopened.cards.Done, order.cards.Done);
+});
+
+test('card title color defaults on and is saved independently from other board preferences', () => {
+  const board = readKanbanFile('{"version":1,"columns":["Next"],"cards":{},"covers":false}');
+  assert.equal(readKanbanDisplayOption(board.colorCardTitles), true);
+  const off = readKanbanFile(writeKanbanDisplayOption(board, 'colorCardTitles', false));
+  assert.equal(readKanbanDisplayOption(off.colorCardTitles), false);
+  assert.equal(off.covers, false);
+  assert.deepEqual(off.columns, ['Next']);
+  const on = readKanbanFile(writeKanbanDisplayOption(off, 'colorCardTitles', true));
+  assert.equal(readKanbanDisplayOption(on.colorCardTitles), true);
+  assert.equal(on.covers, false);
 });

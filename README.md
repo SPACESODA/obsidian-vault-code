@@ -2,42 +2,22 @@
 
 <h3 align="center" style="color: #3b82f6; margin: 1rem 0; "><strong>Vault Code turns Obsidian into a workspace for notes, code, and files.</strong></h3>
 
-**Vault Code** plugs straight into Obsidian's file explorer and editor. Reveal hidden files, create any file type, plan on Kanban boards made of plain folders, and write code in a real code editor. Preview web pages, diagrams, and data, or pair up with AI agents, all inside Obsidian.
+Keep your notes and the files they go with in one place. Use Vault Code to plan a project on a Kanban board, search across your vault, or open a data table, diagram, or script right beside your notes.
 
 ![Vault Code editor and HTML preview in Obsidian](docs/assets/vc-code-editing-gh.jpg)
 
-**Vault Code** follows your Obsidian display language and supports English, 繁體中文, 简体中文, 日本語, 한국어, Español, Français, Italiano, Deutsch, and Русский.
+**Vault Code** follows your Obsidian display language and supports English, English (GB), 繁體中文, 简体中文, 日本語, 한국어, Español, Português, Português do Brasil, Français, Italiano, Deutsch, Polski, and Русский.
 
 ---
 
-## ⚡ Features at a Glance
+## At a glance
 
-**File explorer**
-* **Hidden files & folders**: Reveal dotfiles, dotfolders, and extensionless files.
-* **File creation & renaming**: Create any file type or nested path; rename files and extensions.
-* **External folders (Desktop)**: Add folders from your disk by symlink.
-* **Ignore rules**: Keep the explorer tidy with `.obsidianignore` and `.gitignore`.
-* **Unlinked media**: Find images, audio, and video no note links to, and move them to trash.
-* **Recent files**: A sidebar tab of everything you touched lately, newest first.
-* **Find in files**: Search the text of every file, code and dotfiles included, and jump straight to the match.
-
-**Kanban**
-* **Folder boards**: Any folder becomes a board: subfolders are columns, notes are cards.
-* **Search, tags & icons**: Find cards fast, filter by tags like Trello labels, and see your Iconize icons.
-
-**Code editor**
-* **Editing tools**: Syntax highlighting, line numbers, folding, and familiar editing shortcuts.
-* **Markdown source editing**: Switch between Obsidian's note view and the code editor.
-* **Find & replace**: Search across lines with regex, case matching, and whole-word matching.
-* **Live preview**: Render web pages, emails, diagrams, data tables, and diffs.
-* **Mobile & tablet support**: Edit code and manage files on desktop, tablets, and phones.
-
-**Git** (Desktop only)
-* **Git feature**: Review diffs, keep or revert changes, and commit individual files.
-
-**Ask AI** (Desktop only)
-* **Notes and code**: Ask about your notes and code, or request edits in the sidebar.
-* **Flexible connections**: Use coding CLIs, hosted APIs, or local model servers.
+* **Plan projects** with Kanban boards made from the folders and notes you already use.
+* **Find and organize files** with vault-wide search, a Recent files sidebar, and controls for hidden files.
+* **Edit project files** with a code editor for scripts, stylesheets, and the Markdown behind your notes.
+* **Preview your work** by opening web pages, diagrams, and data tables in Obsidian.
+* **Ask AI about your work** by bringing notes or selected text into a conversation with your chosen provider on desktop.
+* **Review changes with Git** and commit individual files from the editor on desktop.
 
 ---
 
@@ -45,13 +25,11 @@
 
 ### 🗂️ Plan with Kanban boards
 
-Right-click a folder and choose **Open as Kanban**. Subfolders become columns, notes become cards, and the board is never anything but your files.
+Give a project a visual overview with columns like To do, In progress, and Done. Right-click a folder in the File explorer and choose **Open as Kanban** to use its subfolders as columns.
 
-* **Drag and drop**: Move cards and columns smoothly on desktop, tablet, and phone. Moving a card moves its note.
-* **Rich cards**: Each card previews its note: checklists, formatting, code, callouts, cover images, and tag pills. Tick tasks or edit titles and descriptions right on the card. Prefer compact cards? Turn off cover images from the board's gear menu.
-* **Search & filter**: Type to find cards, use `#tag` for exact tag matches, or pick tags from the `#` menu.
-* **Iconize icons**: With the Iconize plugin, folder and note icons and `:IconName:` shortcodes show up on the board too.
-* **Agent-friendly**: Order lives in a small `Board.kanban` file. Notes added or moved by scripts, AI agents, or sync show up right away.
+* Drag cards between columns to move their notes or folders in the vault.
+* Edit titles and descriptions on note cards, tick checklist items, and see cover images at a glance.
+* Find cards with search and tag filters, and personalize the board with Iconize icons.
 
 ### ✏️ Edit code right where you write notes
 

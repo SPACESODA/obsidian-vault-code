@@ -128,12 +128,33 @@ test("inline Markdown becomes code, links, tags and emphasis nodes", () => {
 	assert.deepEqual(cardInline("snake_case_name stays"), [text("snake_case_name stays")]);
 	assert.deepEqual(cardInline("2 * 3 * 4"), [text("2 * 3 * 4")]);
 	assert.deepEqual(cardInline("See [[Folder/Note#Part|the note]], [[Plan#Goals]] and [site](https://x.dev)"), [
-		text("See "), { kind: "link", text: "the note" }, text(", "),
-		{ kind: "link", text: "Plan > Goals" }, text(" and "), { kind: "link", text: "site" },
+		text("See "), { kind: "link", text: "the note", destination: { kind: "internal", target: "Folder/Note#Part" } }, text(", "),
+		{ kind: "link", text: "Plan > Goals", destination: { kind: "internal", target: "Plan#Goals" } },
+		text(" and "), { kind: "link", text: "site", destination: { kind: "external", target: "https://x.dev/" } },
 	]);
 	assert.deepEqual(cardInline("#bug fix, issue #42 and a#b"), [{ kind: "tag", text: "#bug" }, text(" fix, issue #42 and a#b")]);
 	assert.deepEqual(cardInline("`#notatag` **`code`**"), [{ kind: "code", text: "#notatag" }, text(" "), { kind: "strong", children: [{ kind: "code", text: "code" }] }]);
 	assert.deepEqual(cardInline(""), []);
+});
+
+test("card links retain relative paths and fragments, and keep unsupported destinations inactive", () => {
+	assert.deepEqual(cardInline("[page](../Project%20Files/index.html#section)"), [
+		{ kind: "link", text: "page", destination: { kind: "internal", target: "../Project Files/index.html#section" } },
+	]);
+	assert.deepEqual(cardInline("[[Note#^item|item]]"), [
+		{ kind: "link", text: "item", destination: { kind: "internal", target: "Note#^item" } },
+	]);
+	assert.deepEqual(cardInline("[page](https://example.org/Page_(topic))"), [
+		{ kind: "link", text: "page", destination: { kind: "external", target: "https://example.org/Page_(topic)" } },
+	]);
+	for (const source of [
+		"[label](javascript:alert(1))",
+		"[label](%6Aavascript:alert(1))",
+		"[label](file:///local/file)",
+		"[label](//example.org)",
+		"[[javascript:test|label]]",
+		"![[picture.png|label]]",
+	]) assert.deepEqual(cardInline(source), [{ kind: "link", text: "label" }]);
 });
 
 test("headings, quotes and callouts are recognised outside code", () => {

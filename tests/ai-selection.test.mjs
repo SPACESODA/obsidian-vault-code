@@ -73,7 +73,7 @@ function toolbar(settled=true) {
   const button={hidden:false,attributes:{},addEventListener:(name,fn)=>events[name]=fn,setAttribute(name,value){this.attributes[name]=value;},setCssProps(values){this.styles=values;},remove(){this.removed=true;}};
   let source='first\nselected text\nlast';
   const doc={body:{createEl:()=>button},addEventListener:(n,fn)=>documentEvents[n]=fn,removeEventListener:n=>delete documentEvents[n]};
-  const view={hasFocus:true,dom:{doc,addEventListener:(n,fn)=>editorEvents[n]=fn,removeEventListener:n=>delete editorEvents[n],win:{setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id;},clearTimeout:id=>timers.delete(id),innerWidth:1000,innerHeight:800,addEventListener:(n,fn)=>windowEvents[n]=fn,removeEventListener:n=>delete windowEvents[n]},getBoundingClientRect:()=>({top:0,bottom:700,right:600,width:600})},
+  const view={hasFocus:true,dom:{doc,closest:()=>null,addEventListener:(n,fn)=>editorEvents[n]=fn,removeEventListener:n=>delete editorEvents[n],win:{setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,at:clock+ms});return id;},clearTimeout:id=>timers.delete(id),innerWidth:1000,innerHeight:800,addEventListener:(n,fn)=>windowEvents[n]=fn,removeEventListener:n=>delete windowEvents[n]},getBoundingClientRect:()=>({top:0,bottom:700,right:600,width:600})},
     scrollDOM:{addEventListener:(n,fn)=>scrollEvents[n]=fn,removeEventListener:n=>delete scrollEvents[n]},
     state:{doc:{toString:()=>source},selection:{main:{empty:false,from:6,to:19,head:19}}},
     coordsAtPos:()=>({top:50,bottom:70}),requestMeasure(spec){spec.write(spec.read(this));}};
@@ -106,6 +106,33 @@ test('floating action aligns with the first selected line in either selection di
   h.plugin.update({selectionSet:true});h.advance();
   assert.equal(h.button.styles['--selection-agent-top'],'95px');
 });
+test('a Live Preview cell uses the enclosing editor edge and reacts to scrolling outside the cell', () => {
+  const h = toolbar(false);
+  const outerEvents = {};
+  const editor = {
+    getBoundingClientRect: () => ({left: 0, right: 800, top: 0, bottom: 600, width: 800}),
+    addEventListener: (name, listener) => { outerEvents[name] = listener; },
+    removeEventListener: name => { delete outerEvents[name]; },
+  };
+  const tableScroll = {getBoundingClientRect: () => ({left: 80, right: 460})};
+  const table = {
+    closest: selector => selector === '.cm-editor' ? editor : tableScroll,
+    getBoundingClientRect: () => ({left: 100, right: 900, top: 80, bottom: 190}),
+  };
+  h.view.dom.closest = () => table;
+  h.view.dom.getBoundingClientRect = () => ({left: 200, right: 330, top: 120, bottom: 160, width: 130});
+  let caret = {left: 230, right: 230, top: 130, bottom: 150};
+  h.view.coordsAtPos = () => caret;
+  h.advance();
+  assert.equal(h.button.hidden, false);
+  assert.deepEqual(h.button.styles, {'--selection-agent-left': '744px', '--selection-agent-top': '125px'});
+  caret = {...caret, left: 50, right: 50};
+  outerEvents.scroll();
+  h.advance();
+  assert.equal(h.button.hidden, true);
+  h.plugin.destroy();
+  assert.deepEqual(outerEvents, {});
+});
 test('disabled chat cannot receive a quote from an already displayed action',()=>{
   const h=toolbar(); h.disable(); h.events.click(); assert.equal(h.sent.length,0);
 });
@@ -116,7 +143,7 @@ const {AIChatView}=await load('src/ai-chat-view.ts',{'obsidian':`
   globalThis.__SelectionTestFile=TFile;
   export class Component {} export class Modal {} export class SuggestModal {} export class Menu {} export class ToggleComponent {}
   export const Platform={isDesktop:true,isMacOS:true,isWin:false};
-  export const setIcon=()=>{}; export class Notice {} export const debounce=fn=>fn;
+  export const setIcon=()=>{}; export const getIcon=()=>null; export class Notice {} export const debounce=fn=>fn;
   export const MarkdownRenderer={render:async()=>{}};
   export const getLanguage=()=> 'en'; export const requireApiVersion=()=>true; export const requestUrl=()=>{};
 `});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const compiled=await build({entryPoints:['src/ai-selection-position.ts'],bundle:true,write:false,platform:'node',format:'cjs'});
 const mod={exports:{}};new Function('module','exports',compiled.outputFiles[0].text)(mod,mod.exports);
-const {selectionActionPosition:position}=mod.exports;
+const {selectionActionPosition:position,tableSelectionActionPosition:tablePosition}=mod.exports;
 const pane={left:0,right:800,top:0,bottom:600},viewport={width:1000,height:800};
 const rect=(left,right,top=100,bottom=120)=>({left,right,top,bottom});
 test('action sits beside the first selected line rather than the pane edge',()=>{
@@ -35,4 +35,19 @@ test('returned positions never cover selected text or escape the pane and viewpo
   assert.ok(p.left>=8&&p.left+30<=792&&p.top>=8&&p.top+30<=592);
   assert.ok(p.left+30<=r.left||p.left>=r.right||p.top+30<=r.top||p.top>=r.bottom);
  }
+});
+
+test('the editing action aligns with the selection at the side of the editor, outside the whole table', () => {
+ const selection = rect(190, 190, 140, 160);
+ assert.deepEqual(tablePosition(selection, rect(100, 450, 80, 190), pane, viewport), {left: 744, top: 135});
+ assert.deepEqual(tablePosition(selection, rect(100, 750, 80, 190), pane, viewport), {left: 758, top: 135});
+ assert.deepEqual(tablePosition(selection, rect(100, 800, 80, 190), pane, viewport), {left: 62, top: 135});
+});
+
+test('a full-width table places the editing action above or below the table where it fits', () => {
+ const table = rect(-30, 830, 100, 250);
+ assert.deepEqual(tablePosition(rect(190, 190, 140, 160), table, pane, viewport), {left: 744, top: 62});
+ assert.deepEqual(tablePosition(rect(190, 190, 210, 230), table, pane, viewport), {left: 744, top: 258});
+ assert.equal(tablePosition(rect(190, 190), rect(-30, 830, -10, 610), pane, viewport), null);
+ assert.equal(tablePosition(rect(190, 190, -40, -20), table, pane, viewport), null);
 });

@@ -1,9 +1,9 @@
-import { ItemView, Notice, Platform, Scope, TFile, TFolder, getAllTags, setIcon, type Menu, type ViewStateResult } from "obsidian";
+import { ItemView, Notice, Platform, Scope, TFile, TFolder, getAllTags, setIcon, type Menu, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { getActiveLanguage, t } from "./i18n";
 import { createCustomMenu } from "./custom-menu";
 import { nameWithoutTooltip } from "./dom-label";
 import { cardCover, cardExcerpt, cardExcerptLines, cardInline, replaceCardExcerpt, type CardExcerptLine, type CardInline } from "./kanban-excerpt";
-import { KANBAN_FILENAME, boardRelativePath, readKanbanFile, readKanbanCovers, readKanbanUnsorted, writeKanbanCovers, writeKanbanFile, writeKanbanUnsorted, type KanbanOrder, type KanbanOrders, type KanbanUnsorted } from "./kanban-file";
+import { KANBAN_FILENAME, boardRelativePath, readKanbanFile, readKanbanDisplayOption, readKanbanUnsorted, writeKanbanDisplayOption, writeKanbanFile, writeKanbanUnsorted, type KanbanOrder, type KanbanOrders, type KanbanUnsorted } from "./kanban-file";
 import { onIconizeLoaded, pathIcon, prependPathIcon, renderIconShortcodes } from "./iconize";
 import { IMAGE_EXTENSIONS } from "./unlinked-media-modal";
 
@@ -15,12 +15,24 @@ function childPath(folder: TFolder, name: string): string {
 
 const INLINE_TAGS = { strong: "strong", em: "em", del: "del", mark: "mark" } as const;
 
-/** Builds inline card text as plain DOM nodes, so note content is never parsed as HTML. */
-function appendInline(parent: HTMLElement, nodes: CardInline[]): void {
+/** Builds card previews from DOM nodes, with links kept separate from the description editor button. */
+function appendInline(parent: HTMLElement, nodes: CardInline[], openLink: (target: string) => void): void {
 	for (const node of nodes) {
-		if ("children" in node) appendInline(parent.createEl(INLINE_TAGS[node.kind]), node.children);
+		if ("children" in node) appendInline(parent.createEl(INLINE_TAGS[node.kind]), node.children, openLink);
 		else if (node.kind === "text") parent.appendText(node.text);
 		else if (node.kind === "code") parent.createEl("code", { text: node.text });
+		else if (node.kind === "link" && node.destination) {
+			const { kind, target } = node.destination;
+			const anchor = parent.createEl("a", {
+				cls: "vault-code-kanban-link",
+				text: node.text,
+				attr: kind === "internal" ? { href: "#" } : { href: target, target: "_blank", rel: "noopener noreferrer" },
+			});
+			if (kind === "internal") anchor.onclick = event => {
+				event.preventDefault();
+				openLink(target);
+			};
+		}
 		else parent.createSpan({ cls: `vault-code-kanban-${node.kind}`, text: node.text });
 	}
 }
@@ -51,7 +63,12 @@ for (const [color, icon, types] of [
 
 function ordered<T extends TFile | TFolder>(files: T[], saved: string[], board: TFolder): T[] {
 	const ranks = new Map(saved.map((path, index) => [path, index]));
-	return files.sort((a, b) => (ranks.get(boardRelativePath(board.path, a.path)) ?? Infinity) - (ranks.get(boardRelativePath(board.path, b.path)) ?? Infinity) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+	return files.sort((a, b) => (ranks.get(boardRelativePath(board.path, a.path)) ?? Infinity) - (ranks.get(boardRelativePath(board.path, b.path)) ?? Infinity) || Number(a instanceof TFolder) - Number(b instanceof TFolder) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+function columnCards(folder: TFolder, board: TFolder): KanbanCard[] {
+	return folder.children.filter((entry): entry is KanbanCard =>
+		entry instanceof TFolder ? folder !== board : entry instanceof TFile && entry.extension.toLowerCase() === "md");
 }
 
 export function remapKanbanOrders(orders: KanbanOrders, from: string, to?: string): KanbanOrders {
@@ -70,10 +87,11 @@ export function remapKanbanOrders(orders: KanbanOrders, from: string, to?: strin
 	return result;
 }
 
-type Column = { folder: TFolder; cards: TFile[] };
+type KanbanCard = TFile | TFolder;
+type Column = { folder: TFolder; cards: KanbanCard[] };
 type ColumnElements = { section: HTMLElement; title: HTMLButtonElement; label: HTMLSpanElement; count: HTMLSpanElement; list: HTMLElement };
-type Drop = { column: Column; before?: TFile };
-type Drag = { kind: "card"; file: TFile } | { kind: "column"; folder: TFolder };
+type Drop = { column: Column; before?: KanbanCard };
+type Drag = { kind: "card"; item: KanbanCard } | { kind: "column"; folder: TFolder };
 
 export class KanbanView extends ItemView {
 	private path = "";
@@ -87,11 +105,13 @@ export class KanbanView extends ItemView {
 	private order: KanbanOrder = { columns: [], cards: {} };
 	private unsorted: KanbanUnsorted = { position: "last" };
 	private covers = true;
+	private colorCardTitles = true;
 	private rail?: HTMLElement;
 	private addColumn?: HTMLElement;
 	private renderedLanguage = "";
 	private columnElements = new Map<TFolder, ColumnElements>();
 	private cardElements = new Map<TFile, HTMLElement>();
+	private folderCards = new Map<TFolder, { card: HTMLElement; title: HTMLButtonElement }>();
 	private previewFiles = new WeakMap<HTMLButtonElement, TFile>();
 	private excerptLoads = new WeakMap<HTMLButtonElement, object>();
 	private dirtyExcerpts = new Set<TFile>();
@@ -120,7 +140,11 @@ export class KanbanView extends ItemView {
 	private titleKeys = new WeakMap<HTMLButtonElement, string>();
 	private closed = false;
 
-	constructor(leaf: ConstructorParameters<typeof ItemView>[0], private updateHeaderActions: (view: KanbanView) => void) {
+	constructor(
+		leaf: ConstructorParameters<typeof ItemView>[0],
+		private updateHeaderActions: (view: KanbanView) => void,
+		private openFolderAsKanban: (folder: TFolder) => Promise<void>,
+	) {
 		super(leaf);
 	}
 
@@ -233,7 +257,8 @@ export class KanbanView extends ItemView {
 		this.markerSource = source;
 		this.board = board;
 		this.unsorted = unsorted;
-		this.covers = readKanbanCovers(order?.covers);
+		this.covers = readKanbanDisplayOption(order?.covers);
+		this.colorCardTitles = readKanbanDisplayOption(order?.colorCardTitles);
 		this.renderedLanguage = language;
 		const left = this.rail?.scrollLeft ?? 0;
 		if (!reuse) {
@@ -244,6 +269,7 @@ export class KanbanView extends ItemView {
 			this.addColumn = undefined;
 			this.columnElements.clear();
 			this.cardElements.clear();
+			this.folderCards.clear();
 			this.dirtyExcerpts.clear();
 			this.contentEl.empty();
 			this.contentEl.addClass("vault-code-kanban");
@@ -253,6 +279,7 @@ export class KanbanView extends ItemView {
 			if (title && marker && title.value !== marker.basename) title.value = marker.basename;
 		}
 		this.contentEl.toggleClass("hide-covers", !this.covers);
+		this.contentEl.toggleClass("color-card-titles", this.colorCardTitles);
 		this.updateTabTitle();
 		this.updateHeaderActions(this);
 		if (!board) { this.contentEl.createDiv({ text: t("kanbanMissing") }); return; }
@@ -266,7 +293,7 @@ export class KanbanView extends ItemView {
 		else if (this.unsorted.position === "last") folders.push(board);
 		this.columns = folders.map(folder => ({
 			folder,
-			cards: ordered(folder.children.filter((file): file is TFile => file instanceof TFile && file.extension.toLowerCase() === "md"), this.order.cards[boardRelativePath(board.path, folder.path)] ?? [], board),
+			cards: ordered(columnCards(folder, board), this.order.cards[boardRelativePath(board.path, folder.path)] ?? [], board),
 		}));
 		if (!this.rail || !this.addColumn) this.createRail(board);
 		this.updateColumns(board);
@@ -331,7 +358,7 @@ export class KanbanView extends ItemView {
 		wrapper?.toggleClass("is-list", hasList);
 		if (wrapper && hasList) {
 			this.labelEmptyExcerpt(preview);
-			this.renderExcerptLists(wrapper, lines, (offset, checkbox) => {
+			this.renderExcerptLists(wrapper, file, lines, (offset, checkbox) => {
 				void this.toggleCardTask(file, value, offset, checkbox);
 			});
 			const lists = wrapper.querySelector<HTMLElement>(":scope > .vault-code-kanban-lists");
@@ -353,10 +380,15 @@ export class KanbanView extends ItemView {
 
 	private renderExcerptLists(
 		parent: HTMLElement,
+		file: TFile,
 		lines: CardExcerptLine[],
 		toggle: (offset: number, checkbox: HTMLInputElement) => void,
 	): void {
 		const content = parent.createDiv({ cls: "vault-code-kanban-lists" });
+		const openLink = (target: string) => {
+			void this.app.workspace.openLinkText(target, file.path, "tab").catch(() => new Notice(t("kanbanFailed")));
+		};
+		const append = (element: HTMLElement, nodes: CardInline[]) => appendInline(element, nodes, openLink);
 		const stack: Array<{ indent: number; element: HTMLOListElement | HTMLUListElement; item?: HTMLLIElement }> = [];
 		let block: HTMLElement | undefined;
 		let quote: HTMLElement | undefined;
@@ -380,25 +412,25 @@ export class KanbanView extends ItemView {
 					quote.setCssProps({ "--kanban-callout": color });
 					const title = quote.createDiv({ cls: "vault-code-kanban-callout-title" });
 					setIcon(title.createSpan({ cls: "vault-code-kanban-callout-icon" }), icon);
-					appendInline(title.createSpan(), cardInline(callout.title));
+					append(title.createSpan(), cardInline(callout.title));
 				} else {
 					quote ??= content.createDiv({ cls: "vault-code-kanban-quote" });
-					if (line.text.trim()) appendInline(quote.createDiv(), inline);
+					if (line.text.trim()) append(quote.createDiv(), inline);
 				}
 				continue;
 			}
 			quote = undefined;
 			if (line.heading) {
 				stack.length = 0;
-				appendInline(content.createDiv({ cls: "vault-code-kanban-heading" }), inline);
+				append(content.createDiv({ cls: "vault-code-kanban-heading" }), inline);
 				continue;
 			}
 			if (!line.list) {
 				stack.length = 0;
 				// A line of only tags becomes a wrapping row of pills, like labels on a card.
 				const tagsOnly = inline.some(node => node.kind === "tag") && inline.every(node => node.kind === "tag" || (node.kind === "text" && !node.text.trim()));
-				if (tagsOnly) appendInline(content.createDiv({ cls: "vault-code-kanban-tag-row" }), inline.filter(node => node.kind === "tag"));
-				else appendInline(content.createDiv(), inline);
+				if (tagsOnly) append(content.createDiv({ cls: "vault-code-kanban-tag-row" }), inline.filter(node => node.kind === "tag"));
+				else append(content.createDiv(), inline);
 				continue;
 			}
 			const { indent, order, task } = line.list;
@@ -423,7 +455,7 @@ export class KanbanView extends ItemView {
 				nameWithoutTooltip(item, checkbox, inlineText(inline) || t("kanbanEditDescription"));
 				checkbox.onchange = () => toggle(task.offset, checkbox);
 			}
-			appendInline(item.createSpan(), inline);
+			append(item.createSpan(), inline);
 		}
 	}
 
@@ -520,11 +552,14 @@ export class KanbanView extends ItemView {
 	private addSearch(parent: HTMLElement): void {
 		const search = parent.createDiv({ cls: "vault-code-kanban-search" });
 		const button = this.iconButton(search, "search", t("kanbanSearch"));
+		button.addClass("vault-code-kanban-search-toggle");
 		const input = search.createEl("input", {
 			cls: "vault-code-kanban-search-input",
 			attr: { type: "text", placeholder: t("kanbanSearch"), enterkeyhint: "search", spellcheck: "false" },
 		});
 		nameWithoutTooltip(input, input, t("kanbanSearch"));
+		const clear = this.iconButton(search, "x", t("fileSearchClear"));
+		clear.addClass("vault-code-kanban-search-clear");
 		const open = (value: boolean) => {
 			search.toggleClass("is-open", value);
 			parent.toggleClass("is-search-open", value);
@@ -532,10 +567,22 @@ export class KanbanView extends ItemView {
 		input.value = this.query;
 		open(this.query !== "");
 		button.onclick = () => { open(true); input.focus(); };
-		input.addEventListener("input", () => this.search(input.value));
-		const close = () => {
+		const update = () => {
+			clear.hidden = input.value === "";
+			this.search(input.value);
+		};
+		clear.hidden = input.value === "";
+		input.addEventListener("input", update);
+		const reset = () => {
 			input.value = "";
-			this.search("");
+			update();
+		};
+		clear.onclick = () => {
+			input.focus();
+			reset();
+		};
+		const close = () => {
+			reset();
 			open(false);
 			input.blur();
 		};
@@ -553,9 +600,9 @@ export class KanbanView extends ItemView {
 			this.searchScope = scope;
 			this.app.keymap.pushScope(scope);
 		});
-		input.addEventListener("blur", () => {
+		input.addEventListener("blur", event => {
 			this.releaseSearchScope();
-			if (!input.value.trim()) open(false);
+			if (!input.value.trim() && event.relatedTarget !== clear) open(false);
 		});
 	}
 
@@ -593,6 +640,11 @@ export class KanbanView extends ItemView {
 			const tags = this.cardTags(file);
 			const matches = words.every(word => word.length > 1 && word.startsWith("#") ? hasTag(tags, word) : text.includes(word))
 				&& (!this.tagFilter.size || [...this.tagFilter].some(tag => hasTag(tags, tag)));
+			card.toggleClass("is-search-hidden", !matches);
+		}
+		for (const [folder, { card }] of this.folderCards) {
+			const title = folder.name.toLowerCase();
+			const matches = !this.tagFilter.size && words.every(word => !(word.length > 1 && word.startsWith("#")) && title.includes(word));
 			card.toggleClass("is-search-hidden", !matches);
 		}
 	}
@@ -717,6 +769,7 @@ export class KanbanView extends ItemView {
 		if (!rail || !this.addColumn) return;
 		const folders = new Set<TFolder>();
 		const files = new Set<TFile>();
+		const subfolders = new Set<TFolder>();
 		const sections: HTMLElement[] = [];
 		for (const column of this.columns) {
 			const folder = column.folder;
@@ -732,16 +785,29 @@ export class KanbanView extends ItemView {
 			list.dataset.path = folder.path;
 			const top = list.scrollTop;
 			let next = list.firstElementChild;
-			for (const file of column.cards) {
-				files.add(file);
-				const card = this.cardElements.get(file) ?? this.createCard(list, file);
-				this.cardTargets.set(card, { column, before: file });
-				const field = this.inlineFields.get(file)?.title;
-				if (field) this.setTitle(field, file.basename, file.path);
+			for (const item of column.cards) {
+				let card: HTMLElement;
+				if (item instanceof TFolder) {
+					subfolders.add(item);
+					const elements = this.folderCards.get(item) ?? this.createFolderCard(list, item);
+					card = elements.card;
+					if (elements.title.textContent !== item.name) elements.title.setText(item.name);
+				} else {
+					files.add(item);
+					card = this.cardElements.get(item) ?? this.createCard(list, item);
+					const title = this.inlineFields.get(item)?.title;
+					if (title) this.setTitle(title, item.basename, item.path);
+				}
+				this.cardTargets.set(card, { column, before: item });
 				if (card !== next) list.insertBefore(card, next);
 				next = card.nextElementSibling;
 			}
 			if (list.scrollTop !== top) list.scrollTop = top;
+		}
+		for (const [folder, { card }] of this.folderCards) {
+			if (subfolders.has(folder)) continue;
+			card.remove();
+			this.folderCards.delete(folder);
 		}
 		for (const [file, card] of this.cardElements) {
 			if (files.has(file)) continue;
@@ -792,6 +858,25 @@ export class KanbanView extends ItemView {
 		return elements;
 	}
 
+	private createFolderCard(list: HTMLElement, folder: TFolder): { card: HTMLElement; title: HTMLButtonElement } {
+		const card = list.createDiv({ cls: "vault-code-kanban-card vault-code-kanban-folder-card" });
+		const body = card.createDiv({ cls: "vault-code-kanban-card-body" });
+		const icon = body.createSpan({ cls: "vault-code-kanban-folder-icon", attr: { "aria-hidden": "true" } });
+		setIcon(icon, "folder");
+		const title = body.createEl("button", {
+			cls: "vault-code-kanban-card-title",
+			text: folder.name,
+			attr: { type: "button" },
+		});
+		this.inlineFields.set(folder, { title });
+		title.onclick = () => this.editCardTitle(folder);
+		this.createCardActions(card, event => this.folderCardMenu(event, folder));
+		this.bindDrag(card, card, { kind: "card", item: folder });
+		const elements = { card, title };
+		this.folderCards.set(folder, elements);
+		return elements;
+	}
+
 	private createCard(list: HTMLElement, file: TFile): HTMLElement {
 		const card = list.createDiv({ cls: "vault-code-kanban-card" });
 		const body = card.createDiv({ cls: "vault-code-kanban-card-body" });
@@ -815,17 +900,22 @@ export class KanbanView extends ItemView {
 		this.previewFiles.set(preview, file);
 		this.observer?.observe(preview);
 
-		const actions = card.createDiv({ cls: "vault-code-kanban-card-actions" });
-		const grip = this.iconButton(actions, "grip-vertical", t("kanbanCardActions"));
-		grip.addClass("vault-code-kanban-grip");
-		grip.onclick = event => this.cardMenu(event, file, editTitle, editDescription);
+		const actions = this.createCardActions(card, event => this.cardMenu(event, file, editTitle, editDescription));
 		const open = this.iconButton(actions, "external-link", t("kanbanOpenNote"));
 		open.addClass("vault-code-kanban-open-note");
 		open.onclick = () => this.openCardNote(file);
 		// Mouse users drag from anywhere on the card; touch users drag from the grip or long-press the card.
-		this.bindDrag(card, card, { kind: "card", file });
+		this.bindDrag(card, card, { kind: "card", item: file });
 		this.cardElements.set(file, card);
 		return card;
+	}
+
+	private createCardActions(card: HTMLElement, showActions: (event: MouseEvent) => void): HTMLElement {
+		const actions = card.createDiv({ cls: "vault-code-kanban-card-actions" });
+		const grip = this.iconButton(actions, "grip-vertical", t("kanbanCardActions"));
+		grip.addClass("vault-code-kanban-grip");
+		grip.onclick = showActions;
+		return actions;
 	}
 
 	private iconButton(parent: HTMLElement, icon: string, label: string): HTMLButtonElement {
@@ -959,9 +1049,13 @@ export class KanbanView extends ItemView {
 		button.onclick = event => {
 			if (this.busy || this.isEditing()) return;
 			const menu = createCustomMenu();
+			menu.addItem(item => item.setTitle(t("kanbanColorCardTitles")).setChecked(this.colorCardTitles).onClick(() => {
+				const enabled = !this.colorCardTitles;
+				void this.perform(() => this.saveBoardFile(board => writeKanbanDisplayOption(board, "colorCardTitles", enabled)));
+			}));
 			menu.addItem(item => item.setTitle(t("kanbanShowCovers")).setChecked(this.covers).onClick(() => {
 				const show = !this.covers;
-				void this.perform(() => this.saveBoardFile(board => writeKanbanCovers(board, show)));
+				void this.perform(() => this.saveBoardFile(board => writeKanbanDisplayOption(board, "covers", show)));
 			}));
 			menu.addSeparator();
 			// A dim group title, so it reads as a heading for the options below rather than an option itself.
@@ -1034,15 +1128,45 @@ export class KanbanView extends ItemView {
 		if (results.some(result => result.status === "rejected")) new Notice(t("kanbanFailed"));
 	}
 
-	private editCardTitle(file: TFile): void {
-		this.editInline(file, "title", t("kanbanCardTitle"), () => file.basename, async value => {
-			const name = this.name(value.trim().replace(/\.md$/i, ""));
-			if (name === file.basename) return;
-			const folder = file.parent;
+	private editCardTitle(item: KanbanCard): void {
+		const displayName = () => item instanceof TFile ? item.basename : item.name;
+		this.editInline(item, "title", t("kanbanCardTitle"), displayName, async value => {
+			const note = item instanceof TFile;
+			const name = this.name(note ? value.trim().replace(/\.md$/i, "") : value);
+			if (name === displayName()) return;
+			const folder = item.parent;
 			const board = this.board;
-			if (!folder || !board || (folder !== board && folder.parent !== board) || this.app.vault.getAbstractFileByPath(file.path) !== file) throw new Error(t("kanbanFailed"));
-			await this.renameBoardItem(file, board, childPath(folder, name + "." + file.extension));
+			if (!folder || !board || (folder === board ? !note : folder.parent !== board) || this.app.vault.getAbstractFileByPath(item.path) !== item) throw new Error(t("kanbanFailed"));
+			const filename = note ? name + "." + item.extension : name;
+			await this.renameBoardItem(item, board, childPath(folder, filename));
 		});
+	}
+
+	private folderCardMenu(event: MouseEvent, folder: TFolder): void {
+		if (this.isEditing()) return;
+		const menu = createCustomMenu();
+		menu.addItem(item => item.setTitle(t("modalButtonRename")).setIcon("pencil").onClick(() => this.editCardTitle(folder)));
+		menu.addItem(item => item.setTitle(t("kanbanOpen")).setIcon("columns-3").onClick(() => this.openFolderAsKanban(folder)));
+		const explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
+		menu.addItem(item => item.setTitle(t("revealInFileExplorer")).setIcon("folder-open").setDisabled(!explorer).onClick(() => {
+			if (explorer) void this.revealFolder(folder, explorer).catch(() => new Notice(t("kanbanFailed")));
+		}));
+		this.showMenu(menu, event);
+	}
+
+	private async revealFolder(folder: TFolder, leaf: WorkspaceLeaf): Promise<void> {
+		const workspace = this.app.workspace;
+		// Obsidian 1.7.2 added revealLeaf and deferred sidebar views.
+		const sidebar = workspace as unknown as { revealLeaf?: (leaf: WorkspaceLeaf) => Promise<void> };
+		if (sidebar.revealLeaf) await sidebar.revealLeaf(leaf);
+		else {
+			const root = leaf.getRoot();
+			if (root === workspace.leftSplit) workspace.leftSplit.expand();
+			else if (root === workspace.rightSplit) workspace.rightSplit.expand();
+			workspace.setActiveLeaf(leaf, { focus: true });
+		}
+		const view = leaf.view as { revealInFolder?: (folder: TFolder) => void };
+		view.revealInFolder?.(folder);
 	}
 
 	private cardMenu(event: MouseEvent, file: TFile, editTitle: () => void, editDescription: () => void): void {
@@ -1231,25 +1355,26 @@ export class KanbanView extends ItemView {
 				await this.saveOrder(board, { ...this.order, columns: columns.map(folder => boardRelativePath(board.path, folder.path)) });
 				return;
 			}
-			if (!target || !("column" in target) || target.before === drag.file) return;
+			if (!target || !("column" in target) || target.before === drag.item) return;
 			const folder = target.column.folder;
-			const source = drag.file.parent;
+			// Root folders are columns, so Unsorted only accepts notes.
+			if (drag.item instanceof TFolder && folder === board) return;
+			const source = drag.item.parent;
 			const validColumn = (candidate: TFolder) => candidate === board || (candidate.parent === board && this.app.vault.getAbstractFileByPath(candidate.path) === candidate);
-			if (!source || !validColumn(source) || !validColumn(folder) || this.app.vault.getAbstractFileByPath(drag.file.path) !== drag.file) return;
+			if (!source || !validColumn(source) || !validColumn(folder) || this.app.vault.getAbstractFileByPath(drag.item.path) !== drag.item) return;
 			const marker = this.marker;
 			if (!marker || await this.app.vault.read(marker) !== this.markerSource) throw new Error(t("kanbanFailed"));
 			if (source !== folder) {
-				const path = childPath(folder, drag.file.name);
+				const path = childPath(folder, drag.item.name);
 				this.assertAvailable(path);
-				await this.app.fileManager.renameFile(drag.file, path);
+				await this.app.fileManager.renameFile(drag.item, path);
 			}
 			const relative = (path: string) => boardRelativePath(board.path, path);
 			const cards = Object.assign(Object.create(null) as KanbanOrder["cards"], this.order.cards);
-			const notes = (column: TFolder) => column.children.filter((file): file is TFile => file instanceof TFile && file.extension.toLowerCase() === "md");
-			if (source !== folder) cards[relative(source.path)] = ordered(notes(source), cards[relative(source.path)] ?? [], board).map(file => relative(file.path));
-			const destination = ordered(notes(folder).filter(file => file !== drag.file), cards[relative(folder.path)] ?? [], board);
+			if (source !== folder) cards[relative(source.path)] = ordered(columnCards(source, board), cards[relative(source.path)] ?? [], board).map(item => relative(item.path));
+			const destination = ordered(columnCards(folder, board).filter(item => item !== drag.item), cards[relative(folder.path)] ?? [], board);
 			const index = target.before ? destination.indexOf(target.before) : -1;
-			destination.splice(index < 0 ? destination.length : index, 0, drag.file);
+			destination.splice(index < 0 ? destination.length : index, 0, drag.item);
 			cards[relative(folder.path)] = destination.map(file => relative(file.path));
 			await this.saveOrder(board, { ...this.order, cards });
 		});
@@ -1264,8 +1389,8 @@ export class KanbanView extends ItemView {
 		const cards = Object.create(null) as KanbanOrder["cards"];
 		for (const folder of [board, ...folders]) {
 			const path = relative(folder.path);
-			const notes = new Set(folder.children.filter(entry => entry instanceof TFile && entry.extension.toLowerCase() === "md").map(entry => relative(entry.path)));
-			const saved = order.cards[path]?.filter(entry => notes.has(entry));
+			const entries = new Set(columnCards(folder, board).map(entry => relative(entry.path)));
+			const saved = order.cards[path]?.filter(entry => entries.has(entry));
 			if (saved?.length) cards[path] = saved;
 		}
 		await this.app.vault.process(marker, source => {
@@ -1290,7 +1415,7 @@ export class KanbanView extends ItemView {
 			if (this.busy || this.stopDrag || event.button !== 0 || !event.isPrimary || this.isEditing()) return;
 			const pressed = event.target as Element | null;
 			if (drag.kind === "column" && pressed?.closest(".vault-code-kanban-column-title, .vault-code-kanban-add-top")) return;
-			if (pressed?.closest("input, textarea, select, [contenteditable='true']")) return;
+			if (pressed?.closest("a, input, textarea, select, [contenteditable='true']")) return;
 			const win = handle.win;
 			const doc = handle.doc;
 			const touch = event.pointerType !== "mouse";
@@ -1355,7 +1480,7 @@ export class KanbanView extends ItemView {
 				const area = list?.getBoundingClientRect();
 				if (list && area && x >= area.left && x <= area.right) list.scrollTop += edge(y, area.top, area.bottom, Math.min(70, area.height / 4), 16);
 			};
-			const moveCard = () => {
+			const moveCard = (item: KanbanCard): boolean => {
 				let section: Element | undefined;
 				let distance = Infinity;
 				for (const { section: candidate } of this.columnElements.values()) {
@@ -1364,8 +1489,9 @@ export class KanbanView extends ItemView {
 					const gap = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
 					if (gap < distance) { section = candidate; distance = gap; }
 				}
-				const list = section?.querySelector<HTMLElement>(":scope > .vault-code-kanban-list");
-				if (!list) return;
+				if (!section || (item instanceof TFolder && this.columnTargets.get(section)?.folder === this.board)) return false;
+				const list = section.querySelector<HTMLElement>(":scope > .vault-code-kanban-list");
+				if (!list) return false;
 				// Layout positions (offsetTop) ignore running FLIP transforms, which keeps targeting stable.
 				const top = list.getBoundingClientRect().top + list.clientTop - list.scrollTop;
 				let before: Element | null = null;
@@ -1373,11 +1499,12 @@ export class KanbanView extends ItemView {
 					if (card === source || !card.instanceOf(HTMLElement) || !card.hasClass("vault-code-kanban-card")) continue;
 					if (top + card.offsetTop + card.offsetHeight / 2 > y) { before = card; break; }
 				}
-				if (source.parentElement === list && source.nextElementSibling === before) return;
+				if (source.parentElement === list && source.nextElementSibling === before) return true;
 				const previous = source.parentElement;
 				shift([previous, list], () => list.insertBefore(source, before));
 				recount(previous);
 				recount(list);
+				return true;
 			};
 			const moveColumn = (rail: HTMLElement) => {
 				const left = rail.getBoundingClientRect().left + rail.clientLeft - rail.scrollLeft;
@@ -1402,7 +1529,7 @@ export class KanbanView extends ItemView {
 				place();
 				if (!reduce) steer();
 				autoscroll(rail);
-				if (drag.kind === "card") moveCard();
+				if (drag.kind === "card") moveCard(drag.item);
 				else moveColumn(rail);
 				frame = win.requestAnimationFrame(track);
 			};
@@ -1489,7 +1616,8 @@ export class KanbanView extends ItemView {
 				if (up.pointerId !== event.pointerId) return;
 				x = up.clientX;
 				y = up.clientY;
-				finish(true);
+				const validDrop = !active || drag.kind !== "card" || !(drag.item instanceof TFolder) || moveCard(drag.item);
+				finish(validDrop);
 			}, options);
 			win.addEventListener("pointercancel", cancel => { if (cancel.pointerId === event.pointerId) finish(false); }, options);
 			win.addEventListener("blur", () => finish(false), options);

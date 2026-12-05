@@ -134,6 +134,7 @@ test('chat_created takes precedence and a separate user-created property is pres
   await h.storage.updateChatNote({}, {...metadata,created:'2099-01-01T00:00:00'},messages);
   const {properties}=split(h.content);
   assert.equal(properties.created,'User-owned date');
+  assert.equal(properties.title,'Renamed');
   assert.equal(properties.chat_created,'2026-10-24T10:00:00');
 });
 
@@ -303,4 +304,12 @@ test('age-based cleanup uses last chat time consistently with history sorting',a
   const trashed=[];const storage=new AIStorage({vault:{getMarkdownFiles:()=>files,read:async file=>'---\ntype: Agent Chat\nchat_last: '+new Date(file===files[0]?Date.now():0).toISOString()+'\n---\n'},
     metadataCache:{getFileCache:file=>({frontmatter:{chat_last:new Date(file===files[0]?0:Date.now()).toISOString()}})},fileManager:{trashFile:async file=>{trashed.push(file.path);}}});
   assert.equal(await storage.cleanupOldChats('agent-chats','7d'),1);assert.deepEqual(trashed,['agent-chats/old.md']);
+});
+
+test('an AI rename only replaces the title it started from', async () => {
+  const h=harness(legacyNote({title:'Manual title'}));
+  assert.equal(await h.storage.updateChatTitle({},'Stale suggestion', title=>title==='Old chat'),false);
+  assert.equal(split(h.content).properties.title,'Manual title');
+  assert.equal(await h.storage.updateChatTitle({},'Accepted suggestion', title=>title==='Manual title'),true);
+  assert.equal(split(h.content).properties.title,'Accepted suggestion');
 });

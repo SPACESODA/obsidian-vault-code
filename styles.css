@@ -4686,6 +4686,7 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 	--kanban-column-gap: 12px;
 	--kanban-column-width: min(300px, 100%);
 	--kanban-card-font: var(--font-ui-small);
+	--kanban-card-title-color: var(--text-normal);
 	--kanban-card-title-font: calc(var(--kanban-card-font) + 1px);
 	--kanban-action-size: 24px;
 	--kanban-cover-height: 152px;
@@ -4817,8 +4818,11 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 	cursor: text;
 }
 .vault-code-kanban button[hidden] { display: none; }
+.vault-code-kanban.color-card-titles {
+	--kanban-card-title-color: var(--text-accent);
+}
 .vault-code-kanban button.vault-code-kanban-card-title {
-	color: var(--text-normal);
+	color: var(--kanban-card-title-color);
 	font-size: var(--kanban-card-title-font);
 	font-weight: var(--font-semibold);
 }
@@ -4851,7 +4855,7 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 	--kanban-list-indent: 1.25em;
 	--kanban-check-size: 0.95em;
 }
-/* Inline formatting follows Obsidian's own colours; links and tags are labels, not buttons, on a card. */
+/* Match Obsidian's inline formatting. Links and checkboxes can be used above the edit button. */
 .vault-code-kanban-lists strong { color: var(--bold-color, inherit); font-weight: var(--bold-weight, var(--font-semibold)); }
 .vault-code-kanban-lists em { color: var(--italic-color, inherit); }
 .vault-code-kanban-lists del { color: var(--text-faint); }
@@ -4862,6 +4866,14 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 	color: var(--text-normal);
 }
 .vault-code-kanban-lists .vault-code-kanban-link { color: var(--link-color); }
+.vault-code-kanban-lists a.vault-code-kanban-link {
+	position: relative;
+	pointer-events: auto;
+	cursor: pointer;
+	text-decoration: none;
+}
+.vault-code-kanban-lists a.vault-code-kanban-link:hover,
+.vault-code-kanban-lists a.vault-code-kanban-link:focus-visible { text-decoration: underline; }
 /* Tags read as compact labels: inline within a sentence, or a wrapping row when a line holds only tags. */
 .vault-code-kanban-lists .vault-code-kanban-tag {
 	display: inline-block;
@@ -5020,6 +5032,9 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 	color: inherit;
 	font: inherit;
 }
+.vault-code-kanban textarea.vault-code-kanban-card-title {
+	color: var(--kanban-card-title-color);
+}
 .vault-code-kanban textarea.vault-code-kanban-excerpt {
 	margin-top: 3px;
 	color: var(--text-muted);
@@ -5061,7 +5076,8 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 .vault-code-kanban-card-actions {
 	display: flex;
 	flex-direction: column;
-	margin: 4px 3px;
+	margin-block: 4px;
+	margin-inline: 3px 0;
 }
 .vault-code-kanban-card-actions > button {
 	min-width: var(--kanban-action-size);
@@ -5088,7 +5104,7 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 	background-color: transparent;
 	box-shadow: none;
 }
-.vault-code-kanban-card-actions > .vault-code-kanban-grip:hover { color: var(--text-normal); }
+.vault-code-kanban-card .vault-code-kanban-grip:hover { color: var(--text-normal); }
 .vault-code-kanban button:focus-visible {
 	outline: 2px solid var(--interactive-accent);
 	outline-offset: -2px;
@@ -5260,6 +5276,24 @@ body:not(.native-scrollbars) .vault-code-kanban-menu-list::-webkit-scrollbar-thu
 /* Drag and drop: the source stays in the layout as a placeholder slot while a lifted clone follows the pointer. */
 .vault-code-kanban-rail, .vault-code-kanban-list { position: relative; }
 .vault-code-kanban-card { cursor: grab; }
+.vault-code-kanban-folder-card > .vault-code-kanban-card-body {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.vault-code-kanban-folder-card .vault-code-kanban-card-title {
+	flex: 1;
+	min-width: 0;
+}
+.vault-code-kanban-folder-icon {
+	display: flex;
+	flex: none;
+	color: var(--text-faint);
+}
+.vault-code-kanban-folder-icon svg {
+	width: 15px;
+	height: 15px;
+}
 .is-mobile .vault-code-kanban-card { cursor: auto; -webkit-touch-callout: none; user-select: none; }
 /* Scoped to the view so it outranks every control's own cursor on specificity alone. */
 .workspace-leaf-content > .view-content.vault-code-kanban.is-kanban-dragging,
@@ -5445,6 +5479,7 @@ body:not(.native-scrollbars) .vault-code-kanban-menu-list::-webkit-scrollbar-thu
 }
 /* Quick search: a quiet icon that opens into a small field beside the board settings. */
 .vault-code-kanban-search {
+	position: relative;
 	display: flex;
 	flex: none;
 	align-items: center;
@@ -5453,12 +5488,13 @@ body:not(.native-scrollbars) .vault-code-kanban-menu-list::-webkit-scrollbar-thu
 	min-width: 28px;
 	min-height: 28px;
 }
-.vault-code-kanban-search.is-open > .clickable-icon { display: none; }
+.vault-code-kanban-search.is-open > .vault-code-kanban-search-toggle { display: none; }
 .vault-code-kanban .vault-code-kanban-search-input {
 	display: none;
 	width: min(220px, 40vw);
 	height: 28px;
-	padding: 0 10px;
+	padding-block: 0;
+	padding-inline: 10px 32px;
 	border: 1px solid var(--background-modifier-border);
 	border-radius: var(--radius-s);
 	background: var(--background-secondary);
@@ -5473,12 +5509,38 @@ body:not(.native-scrollbars) .vault-code-kanban-menu-list::-webkit-scrollbar-thu
 	outline: none;
 }
 .vault-code-kanban-search.is-open > .vault-code-kanban-search-input { display: block; }
+.vault-code-kanban-search > button.vault-code-kanban-search-clear {
+	position: absolute;
+	inset-block: 2px;
+	inset-inline-end: 3px;
+	width: 24px;
+	height: auto;
+	min-width: 0;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+}
+.vault-code-kanban-search > button.vault-code-kanban-search-clear:is(:hover, :active) {
+	background: transparent;
+	color: var(--text-normal);
+}
+.vault-code-kanban-search-clear .svg-icon {
+	width: 13px;
+	height: 13px;
+}
 .vault-code-kanban .vault-code-kanban-card.is-search-hidden { display: none; }
 .is-mobile .vault-code-kanban-search > .clickable-icon {
 	min-width: 36px;
 	min-height: 36px;
 }
-.is-mobile .vault-code-kanban .vault-code-kanban-search-input { height: 36px; }
+.is-mobile .vault-code-kanban .vault-code-kanban-search-input {
+	height: 36px;
+	padding-inline-end: 40px;
+}
+.is-mobile .vault-code-kanban-search > button.vault-code-kanban-search-clear { width: 32px; }
 /* Phone: an open search takes the whole header row, so the title steps aside until it closes. */
 .is-phone .vault-code-kanban-board-heading.is-search-open > .vault-code-kanban-title { display: none; }
 .is-phone .vault-code-kanban-search.is-open { flex: 1 1 auto; }

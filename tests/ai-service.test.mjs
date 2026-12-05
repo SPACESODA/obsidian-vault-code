@@ -762,3 +762,38 @@ test('a disabled discovery cannot resume launching commands after the switch is 
   assert.deepEqual(await pending, []);
   assert.equal(launches, 0);
 });
+
+test('AI title requests use a short transcript in a temporary workspace without opening a chat session', async () => {
+  const h = harness({ bins: { claude: '/fake/claude' }, output: 'Model: Claude\n{"title":"Release checklist review"}\n' });
+  const title = await h.service.generateChatTitle([
+    { role: 'user', content: 'Review the release checklist' },
+    { role: 'assistant', content: 'Check the signed assets. ' + 'z'.repeat(2000) },
+  ], 'claude', 'default', new AbortController().signal);
+  assert.equal(title, 'Release checklist review');
+  const [{ args, options }] = h.spawned;
+  assert.match(options.cwd, /vault-code-title-[^/\\]+$/);
+  assert.equal(require('fs').existsSync(options.cwd), false);
+  assert.equal(options.shell, false);
+  assert.ok(args.includes('plan'));
+  assert.ok(!args.includes('--resume'));
+  const prompt = args[args.indexOf('-p') + 1];
+  assert.match(prompt, /specific topic or goal/);
+  assert.match(prompt, /Review the release checklist/);
+  assert.match(prompt, /Check the signed assets/);
+  assert.doesNotMatch(prompt, /z{1000}/);
+  assert.doesNotMatch(prompt, /Active Chat File|Current Conversation Transcript|instructions.md/);
+});
+
+test('failed or invalid title responses leave the title unset', async () => {
+  const messages = [{ role: 'user', content: 'Question' }];
+  const signal = new AbortController().signal;
+  for (const output of ['Not a title', '{"title":"' + 'x'.repeat(71) + '"}']) {
+    const h = harness({ bins: { claude: '/fake/claude' }, output });
+    assert.equal(await h.service.generateChatTitle(messages, 'claude', 'default', signal), undefined);
+  }
+  const h = harness();
+  const cancelled = new AbortController();
+  cancelled.abort();
+  assert.equal(await h.service.generateChatTitle(messages, 'claude', 'default', cancelled.signal), undefined);
+  assert.equal(h.spawned.length, 0);
+});

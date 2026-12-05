@@ -237,11 +237,15 @@ export class AIStorage {
 	/**
 	 * Updates the title of an existing chat note in its frontmatter.
 	 */
-	public async updateChatTitle(file: TFile, newTitle: string): Promise<void> {
+	public async updateChatTitle(file: TFile, newTitle: string, canApply?: (current: unknown) => boolean): Promise<boolean> {
+		let updated = false;
 		await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+			if (canApply && !canApply(fm.title)) return;
 			migrateChatProperties(fm);
-			fm["title"] = newTitle;
+			fm.title = newTitle;
+			updated = true;
 		});
+		return updated;
 	}
 
 	/**
@@ -375,6 +379,7 @@ export class AIStorage {
 			// Preserve user properties and the original creation date while replacing owned metadata.
 			for (const key of Object.values(CHAT_PROPERTIES)) delete properties[key];
 			Object.assign(properties, serialized.properties);
+			if (typeof previous?.properties.title === "string") properties.title = previous.properties.title;
 			const originalCreated = previous ? chatProperty(previous.properties, "created") : undefined;
 			if (originalCreated !== undefined) properties.chat_created = this.formatPropertyDateTime(originalCreated) ?? originalCreated;
 			return `---\n${stringifyYaml(properties).trimEnd()}\n---\n${serialized.body}`;

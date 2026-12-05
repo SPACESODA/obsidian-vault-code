@@ -486,7 +486,7 @@ export class UnlinkedMediaModal extends Modal {
 			// Reveal
 			const revealBtn = actionsEl.createEl("button", {
 				cls: "clickable-icon vault-code-unlinked-action-btn",
-				attr: { "aria-label": t("unlinkedMediaReveal"), title: t("unlinkedMediaReveal") },
+				attr: { "aria-label": t("revealInFileExplorer"), title: t("revealInFileExplorer") },
 			});
 			setIcon(revealBtn, "folder");
 			revealBtn.addEventListener("click", (e) => {

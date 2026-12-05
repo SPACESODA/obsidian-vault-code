@@ -128,8 +128,27 @@ export function cardExcerptLines(text: string, omitted?: { from: number; to: num
 }
 
 export type CardInline =
-	| { kind: "text" | "code" | "tag" | "link"; text: string }
+	| { kind: "text" | "code" | "tag"; text: string }
+	| { kind: "link"; text: string; destination?: { kind: "internal" | "external"; target: string } }
 	| { kind: "strong" | "em" | "del" | "mark"; children: CardInline[] };
+
+function cardLink(text: string, target: string, markdown: boolean, embedded: boolean): CardInline {
+	const link: Extract<CardInline, { kind: "link" }> = { kind: "link", text };
+	target = target.trim();
+	if (embedded || !target || /\p{Cc}/u.test(target)) return link;
+	if (markdown && /^(?:https?:\/\/|mailto:)/i.test(target)) {
+		try {
+			link.destination = { kind: "external", target: new URL(target).href };
+		} catch { /* Keep malformed URLs as labels. */ }
+		return link;
+	}
+	if (markdown) {
+		try { target = decodeURI(target); } catch { /* Keep literal percent signs in file names. */ }
+	}
+	if (/\p{Cc}|^(?:\s*[a-z][\w+.-]*:|\s*[\\/]{2})/iu.test(target)) return link;
+	link.destination = { kind: "internal", target };
+	return link;
+}
 
 const word = String.raw`[\p{L}\p{N}_]`;
 // Earliest match wins; at the same position, the earlier rule wins.
@@ -141,10 +160,12 @@ const INLINE_RULES: Array<[RegExp, (match: RegExpExecArray) => CardInline]> = [
 	}],
 	[/!?\[\[([^\]\r\n]+?)\]\]/gu, match => {
 		const [target = "", alias] = (match[1] ?? "").split("|", 2);
-		return { kind: "link", text: alias?.trim() || target.replace(/#\^?/g, " > ").trim() };
+		return cardLink(alias?.trim() || target.replace(/#\^?/g, " > ").trim(), target, false, match[0].startsWith("!"));
 	}],
-	[/!?\[([^\]\r\n]*)\]\([ \t]*(?:<([^>\r\n]*)>|([^\s()]*))(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?[ \t]*\)/gu,
-		match => ({ kind: "link", text: match[1]?.trim() || match[2] || match[3] || "" })],
+	[/!?\[([^\]\r\n]*)\]\([ \t]*(?:<([^>\r\n]*)>|((?:[^\s()]|\([^\s()]*\))*))(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?[ \t]*\)/gu, match => {
+		const target = match[2] ?? match[3] ?? "";
+		return cardLink(match[1]?.trim() || target, target, true, match[0].startsWith("!"));
+	}],
 	[/(?<![^\s([{])#(?=[\p{L}\p{N}_/-]*[\p{L}_/-])[\p{L}\p{N}_/-]+/gu, match => ({ kind: "tag", text: match[0] })],
 	[/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/gu, match => ({ kind: "strong", children: [{ kind: "em", children: cardInline(match[1] ?? "") }] })],
 	[/\*\*(?=\S)([\s\S]*?\S)\*\*/gu, match => ({ kind: "strong", children: cardInline(match[1] ?? "") })],

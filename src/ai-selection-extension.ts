@@ -2,6 +2,7 @@ import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { type Extension } from "@codemirror/state";
 import { setIcon } from "obsidian";
 import { captureSelection, type SelectionQuote } from "./ai-selection";
+import { tableSelectionActionPosition } from "./ai-selection-position";
 
 interface SelectionOptions {
 	enabled: () => boolean;
@@ -19,6 +20,7 @@ export function agentSelectionExtension(options: SelectionOptions): Extension {
 		private timer: number | undefined;
 		private revision = 0;
 		private pointers = new Set<number>();
+		private scrollRoot: HTMLElement;
 		private reposition = () => this.schedule();
 		private blur = () => { this.pointers.clear(); this.hide(); };
 		private pointerDown = (event: PointerEvent) => {
@@ -30,6 +32,7 @@ export function agentSelectionExtension(options: SelectionOptions): Extension {
 			this.schedule();
 		};
 		constructor(private view: EditorView) {
+			this.scrollRoot = view.scrollDOM;
 			this.button = view.dom.doc.body.createEl("button", { cls: "clickable-icon vault-code-selection-agent" });
 			this.button.hidden = true;
 			setIcon(this.button, "sparkles");
@@ -44,7 +47,7 @@ export function agentSelectionExtension(options: SelectionOptions): Extension {
 			view.dom.doc.addEventListener("pointerup", this.pointerEnd, true);
 			view.dom.doc.addEventListener("pointercancel", this.pointerEnd, true);
 			view.dom.doc.addEventListener("vault-code-selection-setting-change", this.reposition);
-			view.scrollDOM.addEventListener("scroll", this.reposition);
+			this.scrollRoot.addEventListener("scroll", this.reposition, true);
 			view.dom.win.addEventListener("resize", this.reposition);
 			view.dom.win.addEventListener("blur", this.blur);
 			view.dom.win.addEventListener("focus", this.reposition);
@@ -70,18 +73,40 @@ export function agentSelectionExtension(options: SelectionOptions): Extension {
 		}
 		private measure(): void {
 			const revision = this.revision;
+			// Obsidian attaches the cell editor to its table after constructing the editor extensions.
+			const table = this.view.dom.closest("table");
+			const tableScroll = table?.closest(".cm-table-widget");
+			const pane = table?.closest<HTMLElement>(".cm-editor") ?? this.view.dom;
+			const scrollRoot = table ? pane : this.view.scrollDOM;
+			if (scrollRoot !== this.scrollRoot) {
+				this.scrollRoot.removeEventListener("scroll", this.reposition, true);
+				this.scrollRoot = scrollRoot;
+				this.scrollRoot.addEventListener("scroll", this.reposition, true);
+			}
 			this.view.requestMeasure({ key: this,
 				read: (view) => {
 					if (this.destroyed || revision !== this.revision || this.pointers.size || !options.enabled() || (!view.hasFocus && view.dom.doc.activeElement !== this.button) || view.state.selection.main.empty) return null;
 					const path = options.filePath(view);
 					if (!path) return null;
 					const range = view.state.selection.main;
-					const rect = view.dom.getBoundingClientRect();
+					const rect = pane.getBoundingClientRect();
 					const coords = view.coordsAtPos(range.from);
 					if (!coords || rect.width === 0 || coords.bottom < rect.top || coords.top > rect.bottom) return null;
-					return { quote: captureSelection(path, view.state.doc.toString(), range.from, range.to),
-						left: Math.max(8, Math.min(rect.right - 56, view.dom.win.innerWidth - 40)),
-						top: Math.max(8, Math.min((coords.top + coords.bottom) / 2 - 15, view.dom.win.innerHeight - 38)) };
+					const clip = tableScroll?.getBoundingClientRect();
+					if (clip && (coords.right < clip.left || coords.left > clip.right)) return null;
+					const tableRect = table?.getBoundingClientRect();
+					const visibleTable = tableRect && clip ? {
+						left: Math.max(tableRect.left, clip.left),
+						right: Math.min(tableRect.right, clip.right),
+						top: tableRect.top,
+						bottom: tableRect.bottom,
+					} : tableRect;
+					const viewport = { width: view.dom.win.innerWidth, height: view.dom.win.innerHeight };
+					const position = visibleTable ? tableSelectionActionPosition(coords, visibleTable, rect, viewport) : {
+						left: Math.max(8, Math.min(rect.right - 56, viewport.width - 40)),
+						top: Math.max(8, Math.min((coords.top + coords.bottom) / 2 - 15, viewport.height - 38)),
+					};
+					return position && { ...position, quote: captureSelection(path, view.state.doc.toString(), range.from, range.to) };
 				},
 				write: (result) => {
 					if (this.destroyed || revision !== this.revision) return;
@@ -101,7 +126,7 @@ export function agentSelectionExtension(options: SelectionOptions): Extension {
 			this.view.dom.doc.removeEventListener("pointerup", this.pointerEnd, true);
 			this.view.dom.doc.removeEventListener("pointercancel", this.pointerEnd, true);
 			this.view.dom.doc.removeEventListener("vault-code-selection-setting-change", this.reposition);
-			this.view.scrollDOM.removeEventListener("scroll", this.reposition);
+			this.scrollRoot.removeEventListener("scroll", this.reposition, true);
 			this.view.dom.win.removeEventListener("resize", this.reposition);
 			this.view.dom.win.removeEventListener("blur", this.blur);
 			this.view.dom.win.removeEventListener("focus", this.reposition);

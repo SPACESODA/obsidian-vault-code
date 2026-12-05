@@ -5362,7 +5362,11 @@ export default class VaultCodePlugin extends Plugin {
 			(leaf) => new AIChatView(leaf, this),
 		);
 
-		this.registerView(KANBAN_VIEW, leaf => new KanbanView(leaf, view => this.updateLeafHeaderActions(leaf, view)));
+		this.registerView(KANBAN_VIEW, leaf => new KanbanView(
+			leaf,
+			view => this.updateLeafHeaderActions(leaf, view),
+			folder => this.openFolderAsKanban(folder),
+		));
 		this.registerView(RECENT_FILES_VIEW, leaf => new RecentFilesView(leaf, file => this.isPathIgnored(file.path, false)));
 		this.registerHoverLinkSource(RECENT_FILES_VIEW, { display: t("recentTitle"), defaultMod: true });
 		this.registerView(FILE_SEARCH_VIEW, leaf => new FileSearchView(leaf, file => this.isPathIgnored(file.path, false), file => BINARY_EXTENSIONS.has(file.extension.toLowerCase())));
@@ -5549,16 +5553,7 @@ export default class VaultCodePlugin extends Plugin {
 				(menu, file, source, leaf) => {
 					if (file instanceof TFolder) {
 						this.externalFolders?.menu(menu, file);
-						menu.addItem(item => item.setTitle(t("kanbanOpen")).setIcon("columns-3").setSection("action").onClick(async () => {
-							const path = file.isRoot() ? "" : file.path;
-							let marker: TFile;
-							try { marker = await this.ensureKanbanMarker(file); }
-							catch { new Notice(t("kanbanFailed")); return; }
-							const existing = this.app.workspace.getLeavesOfType(KANBAN_VIEW).find(leaf => leaf.view instanceof KanbanView && leaf.view.getState().markerPath === marker.path);
-							const boardLeaf = existing ?? this.app.workspace.getLeaf("tab");
-							if (!existing) await boardLeaf.setViewState({ type: KANBAN_VIEW, state: { path, markerPath: marker.path }, active: true });
-							this.app.workspace.setActiveLeaf(boardLeaf, { focus: true });
-						}));
+						menu.addItem(item => item.setTitle(t("kanbanOpen")).setIcon("columns-3").setSection("action").onClick(() => this.openFolderAsKanban(file)));
 						menu.addItem((item) => {
 							item
 								.setTitle(t("contextNewFile"))
@@ -7286,6 +7281,21 @@ export default class VaultCodePlugin extends Plugin {
 			if (editor.isDirty() || leaf.view !== editor || editor.file !== file || !file.parent) return;
 			await this.switchEditorView(leaf, file, KANBAN_VIEW);
 		} catch { new Notice(t("kanbanFailed")); }
+	}
+
+	private async openFolderAsKanban(folder: TFolder): Promise<void> {
+		try {
+			const marker = await this.ensureKanbanMarker(folder);
+			const path = folder.isRoot() ? "" : folder.path;
+			const existing = this.app.workspace.getLeavesOfType(KANBAN_VIEW).find(
+				leaf => leaf.view instanceof KanbanView && leaf.view.getState().markerPath === marker.path,
+			);
+			const leaf = existing ?? this.app.workspace.getLeaf("tab");
+			if (!existing) await leaf.setViewState({ type: KANBAN_VIEW, state: { path, markerPath: marker.path }, active: true });
+			this.app.workspace.setActiveLeaf(leaf, { focus: true });
+		} catch {
+			new Notice(t("kanbanFailed"));
+		}
 	}
 
 	private async ensureKanbanMarker(folder: TFolder): Promise<TFile> {

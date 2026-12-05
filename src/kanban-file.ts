@@ -13,9 +13,9 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * On disk, each column lists its cards by file name only ("Todo": ["Write.md"]); the column key already says
+ * On disk, each column lists cards by name only ("Todo": ["Write.md", "Research"]); the column key already says
  * which folder they're in. In memory, cards keep their board-relative path ("Todo/Write.md") so they compare
- * directly with note paths. Older files that wrote the full path still read the same way.
+ * directly with note and folder paths. Older files that wrote the full path still read the same way.
  */
 const cardPath = (column: string, entry: string) => column && !entry.includes("/") ? column + "/" + entry : entry;
 const cardName = (column: string, entry: string) => column && entry.startsWith(column + "/") ? entry.slice(column.length + 1) : entry;
@@ -59,14 +59,18 @@ export function writeKanbanUnsorted(board: KanbanOrder & Record<string, unknown>
 	return writeKanbanFile(board, { ...board, unsorted: { ...unsorted, ...change } });
 }
 
-/** Cover images show unless the board turned them off. */
-export function readKanbanCovers(value: unknown): boolean {
+/** Display preferences default to on, including for boards created before they were added. */
+export function readKanbanDisplayOption(value: unknown): boolean {
 	return value !== false;
 }
 
-export function writeKanbanCovers(board: KanbanOrder & Record<string, unknown>, show: boolean): string {
-	const { covers: _covers, ...rest } = board;
-	return writeKanbanFile(board, show ? rest : { ...rest, covers: false });
+export function writeKanbanDisplayOption(
+	board: KanbanOrder & Record<string, unknown>,
+	option: "covers" | "colorCardTitles",
+	enabled: boolean,
+): string {
+	const { [option]: _previous, ...rest } = board;
+	return writeKanbanFile(board, enabled ? rest : { ...rest, [option]: false });
 }
 
 export function relativeKanbanOrder(board: string, order?: KanbanOrder): KanbanOrder {

@@ -2,6 +2,27 @@ export interface SelectionRect { left: number; right: number; top: number; botto
 const SIZE = 30;
 const GAP = 8;
 
+/** Keep the action outside a Live Preview table, aligned with the selection when there is room beside it. */
+export function tableSelectionActionPosition(selection: SelectionRect, table: SelectionRect, pane: SelectionRect, viewport: { width: number; height: number }): { left: number; top: number } | null {
+	const left = Math.max(GAP, pane.left + GAP);
+	const right = Math.min(viewport.width - GAP, pane.right - GAP) - SIZE;
+	const top = Math.max(GAP, pane.top + GAP);
+	const bottom = Math.min(viewport.height - GAP, pane.bottom - GAP) - SIZE;
+	if (right < left || bottom < top || selection.bottom < top - GAP || selection.top > bottom + SIZE + GAP
+		|| selection.right < left - GAP || selection.left > right + SIZE + GAP) return null;
+
+	const side = Math.max(left, Math.min(pane.right - 56, right));
+	const row = Math.max(top, Math.min((selection.top + selection.bottom - SIZE) / 2, bottom));
+	const above = table.top - GAP - SIZE;
+	const below = table.bottom + GAP;
+	const vertical = selection.top - table.top <= table.bottom - selection.bottom ? [above, below] : [below, above];
+	return [
+		{ left: Math.max(side, table.right + GAP), top: row },
+		{ left: table.left - GAP - SIZE, top: row },
+		...vertical.map(y => ({ left: side, top: y })),
+	].find(position => position.left >= left && position.left <= right && position.top >= top && position.top <= bottom) ?? null;
+}
+
 /** Place the Web Viewer action near its selection using host-window coordinates. */
 export function selectionActionPosition(rects: readonly SelectionRect[], pane: SelectionRect, viewport: { width: number; height: number }): { left: number; top: number } | null {
 	const bounds = { left: Math.max(GAP, pane.left + GAP), right: Math.min(viewport.width - GAP, pane.right - GAP), top: Math.max(GAP, pane.top + GAP), bottom: Math.min(viewport.height - GAP, pane.bottom - GAP) };

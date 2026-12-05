@@ -109,13 +109,13 @@ test('nested JSON is lazy, preserves primitives, and stops deep/large expansion'
   details[1].open=true;details[1].events.toggle();assert.ok(h.root.textContent.includes('a:1'));
   details[1].events.toggle();assert.equal(h.root.all('details').length,2);
   await h.preview.render(h.root,'json',JSON.stringify(Object.fromEntries(Array.from({length:200},(_,i)=>['key'+i,i]))),'a.json');
-  assert.ok(h.root.textContent.includes('Preview shortened'));
+  assert.ok(h.root.textContent.includes(t('previewShortened')));
   assert.ok(h.root.all('span').length<=200);
 });
 test('large tables have a DOM budget and explain truncation',async()=>{
   const h=renderer();const row=Array(100).fill('cell').join(',');
   await h.preview.render(h.root,'csv',Array(500).fill(row).join('\n'),'large.csv');
-  assert.ok(h.root.all('td').length<=10000);assert.ok(h.root.textContent.includes('Preview shortened'));
+  assert.ok(h.root.all('td').length<=10000);assert.ok(h.root.textContent.includes(t('previewShortened')));
 });
 test('empty, invalid, and oversized files stay readable without launching Mermaid',async()=>{
   const h=renderer();await h.preview.render(h.root,'json','{bad','bad.json');assert.ok(h.root.all('div').some(e=>e.classes.has('hidden-files-preview-error')));
