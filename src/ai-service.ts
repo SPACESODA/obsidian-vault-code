@@ -108,6 +108,20 @@ interface NodeSocket {
 interface NodeNetwork {
 	createConnection(options: { host: string; port: number }): NodeSocket;
 }
+interface NodeTempFileSystem {
+	mkdtempSync(prefix: string): string;
+	rmSync(path: string, options: { recursive: boolean; force: boolean }): void;
+}
+interface NodeOperatingSystem {
+	tmpdir(): string;
+}
+interface NodePath {
+	join(...segments: string[]): string;
+}
+function hasNodeMethods<T extends object>(value: unknown, methods: readonly (keyof T)[]): value is T {
+	return typeof value === "object" && value !== null &&
+		methods.every(method => typeof Reflect.get(value, method) === "function");
+}
 function isNodeFileSystem(value: unknown): value is NodeFileSystem {
 	return typeof value === "object" && value !== null && "existsSync" in value && typeof value.existsSync === "function" &&
 		"realpathSync" in value && typeof value.realpathSync === "function";
@@ -1628,9 +1642,14 @@ export class AIService {
 
 	private async createTitleWorkspace(): Promise<{ directory: string; dispose: () => void }> {
 		if (!Platform.isDesktop) throw new Error("Desktop runtime required.");
-		const fs = await import("fs");
-		const os = await import("os");
-		const path = await import("path");
+		const fs: unknown = await import("fs");
+		const os: unknown = await import("os");
+		const path: unknown = await import("path");
+		if (!hasNodeMethods<NodeTempFileSystem>(fs, ["mkdtempSync", "rmSync"]) ||
+			!hasNodeMethods<NodeOperatingSystem>(os, ["tmpdir"]) ||
+			!hasNodeMethods<NodePath>(path, ["join"])) {
+			throw new Error("Desktop temporary directory APIs are unavailable.");
+		}
 		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "vault-code-title-"));
 		return { directory, dispose: () => {
 			try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* Keep request completion independent of cleanup. */ }
