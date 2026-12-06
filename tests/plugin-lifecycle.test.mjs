@@ -9,16 +9,41 @@ const plugin=ast.statements.find(node=>ts.isClassDeclaration(node)&&node.name?.t
 const onload=plugin.members.find(node=>ts.isMethodDeclaration(node)&&node.name.getText(ast)==='onload');
 const statements=[];
 for(const statement of onload.body.statements){if(ts.isIfStatement(statement)&&statement.getText(ast).includes("this.statusBarGitEl"))break;statements.push(statement.getText(ast));}
-const start=new Function('Platform','AIService','AIStorage','VIEW_TYPE_DOTFILE','VIEW_TYPE_AI_CHAT','DotfileView','AIChatView','KANBAN_VIEW','KanbanView','RECENT_FILES_VIEW','RecentFilesView','FILE_SEARCH_VIEW','FileSearchView','BINARY_EXTENSIONS','t',`return async function(){${statements.join('\n')}};`)({isDesktop:false},class{},class{},'code','chat',class{constructor(_leaf,plugin){assert.equal(plugin.ready,true);}},class{constructor(_leaf,plugin){assert.equal(plugin.ready,true);}},'kanban',class{},'recent',class{},'search',class{},new Set(),key=>key);
+const start=new Function('Platform','AIService','AIStorage','VaultIcons','VIEW_TYPE_DOTFILE','VIEW_TYPE_AI_CHAT','DotfileView','AIChatView','KANBAN_VIEW','KanbanView','RECENT_FILES_VIEW','RecentFilesView','FILE_SEARCH_VIEW','FileSearchView','BINARY_EXTENSIONS','t',`return async function(){${statements.join('\n')}};`)({isDesktop:false},class{},class{},class{constructor(plugin){assert.equal(plugin.ready,true);}},'code','chat',class{constructor(_leaf,plugin){assert.equal(plugin.ready,true);}},class{constructor(_leaf,plugin){assert.equal(plugin.ready,true);}},'kanban',class{},'recent',class{},'search',class{},new Set(),key=>key);
 
 test('settings and ignore initialization finish before restored views can open',async()=>{
   let finish;
   const opened=[];
-  const owner={ready:false,syncAIChatFeatures(){},initializeIgnoreFiltering:()=>new Promise(resolve=>{finish=()=>{owner.ready=true;resolve();};}),registerView:(type,create)=>{opened.push(type);create({});},registerHoverLinkSource(){}};
+  const owner={ready:false,settings:{},addChild(child){return child;},syncAIChatFeatures(){},initializeIgnoreFiltering:()=>new Promise(resolve=>{finish=()=>{owner.ready=true;resolve();};}),registerView:(type,create)=>{opened.push(type);create({});},registerHoverLinkSource(){}};
   const pending=start.call(owner);
   assert.deepEqual(opened,[]);
   finish();await pending;
   assert.deepEqual(opened,['code','chat','kanban','recent','search']);
+});
+
+test('settings reset keeps the live icon data object and resets its preferences before saving', async () => {
+  const method = plugin.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === 'resetSettings');
+  const output = ts.transpileModule(`class Subject {${method.getText(ast)}}`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2021 },
+  }).outputText;
+  const defaults = { icons: { assignments: {}, recent: [], legacyDelimiters: [], titlePosition: 'above' }, language: 'auto', aiProviderLastModel: {} };
+  const Subject = new Function('DEFAULT_SETTINGS', `${output};return Subject;`)(defaults);
+  const subject = new Subject();
+  const assignment = { name: 'lucide-pin', color: '#456789' };
+  const icons = { assignments: { 'Test/Note.md': assignment }, recent: ['lucide-pin'], legacyDelimiters: ['$$'], titlePosition: 'off' };
+  const originalSettings = { icons, language: 'ja' };
+  subject.settings = originalSettings;
+  subject.updateLanguage = () => assert.equal(subject.settings.language, 'auto');
+  let saved;
+  subject.icons = { async resetPreferences() {
+    assert.equal(subject.settings.icons, icons);
+    icons.titlePosition = 'above';
+    saved = structuredClone(subject.settings);
+  } };
+  await subject.resetSettings();
+  assert.notEqual(subject.settings, originalSettings);
+  assert.deepEqual(saved.icons, { assignments: { 'Test/Note.md': assignment }, recent: ['lucide-pin'], legacyDelimiters: ['$$'], titlePosition: 'above' });
+  assert.equal(subject.settings.icons.assignments['Test/Note.md'], assignment);
 });
 
 test('chat Enter confirms IME composition without sending a message',()=>{

@@ -34,6 +34,7 @@ export default tseslint.config(
 						"Preview",
 						"MJML",
 						"Kanban",
+						"Iconize",
 						"JSON",
 						"Aa",
 						"Antigravity",

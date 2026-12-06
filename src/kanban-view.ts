@@ -3,8 +3,8 @@ import { getActiveLanguage, t } from "./i18n";
 import { createCustomMenu } from "./custom-menu";
 import { nameWithoutTooltip } from "./dom-label";
 import { cardCover, cardExcerpt, cardExcerptLines, cardInline, replaceCardExcerpt, type CardExcerptLine, type CardInline } from "./kanban-excerpt";
-import { KANBAN_FILENAME, boardRelativePath, readKanbanFile, readKanbanDisplayOption, readKanbanUnsorted, writeKanbanDisplayOption, writeKanbanFile, writeKanbanUnsorted, type KanbanOrder, type KanbanOrders, type KanbanUnsorted } from "./kanban-file";
-import { observeIconizeExplorer, onIconizeLoaded, pathIcon, prependPathIcon, renderIconShortcodes } from "./iconize";
+import { KANBAN_FILENAME, boardRelativePath, kanbanMarkerPath, readKanbanFile, readKanbanDisplayOption, readKanbanUnsorted, writeKanbanDisplayOption, writeKanbanFile, writeKanbanUnsorted, type KanbanOrder, type KanbanOrders, type KanbanUnsorted } from "./kanban-file";
+import type { VaultIcons } from "./vault-icons";
 import { IMAGE_EXTENSIONS } from "./unlinked-media-modal";
 
 export const KANBAN_VIEW = "vault-code-kanban";
@@ -26,7 +26,7 @@ function appendInline(parent: HTMLElement, nodes: CardInline[], openLink: (targe
 			const anchor = parent.createEl("a", {
 				cls: "vault-code-kanban-link",
 				text: node.text,
-				attr: kind === "internal" ? { href: "#" } : { href: target, target: "_blank", rel: "noopener noreferrer" },
+				attr: kind === "internal" ? { href: "#", "data-href": target } : { href: target, target: "_blank", rel: "noopener noreferrer" },
 			});
 			if (kind === "internal") anchor.onclick = event => {
 				event.preventDefault();
@@ -144,6 +144,7 @@ export class KanbanView extends ItemView {
 		leaf: ConstructorParameters<typeof ItemView>[0],
 		private updateHeaderActions: (view: KanbanView) => void,
 		private openFolderAsKanban: (folder: TFolder) => Promise<void>,
+		private icons: VaultIcons,
 	) {
 		super(leaf);
 	}
@@ -157,8 +158,7 @@ export class KanbanView extends ItemView {
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
 		await super.setState(state, result);
 		this.path = typeof state === "object" && state !== null && "path" in state && typeof state.path === "string" ? state.path : "";
-		this.markerPath = typeof state === "object" && state !== null && "markerPath" in state && typeof state.markerPath === "string"
-			? state.markerPath : this.path ? this.path + "/" + KANBAN_FILENAME : KANBAN_FILENAME;
+		this.markerPath = kanbanMarkerPath(this.path, typeof state === "object" && state !== null && "markerPath" in state ? state.markerPath : undefined);
 		this.renamed = [];
 		this.markerSource = undefined;
 		await this.refresh();
@@ -202,18 +202,25 @@ export class KanbanView extends ItemView {
 		this.registerEvent(this.app.metadataCache.on("changed", file => {
 			if (this.cardElements.has(file) && (this.query || this.tagFilter.size)) this.applySearch();
 		}));
-		// Iconize loads its icon packs after startup; redraw descriptions so their icon shortcodes resolve.
-		this.register(onIconizeLoaded(this.app, () => {
+		this.register(this.icons.watchKanban((paths, refreshExcerpts = true) => {
+			if (paths) this.updateTitleIcons(paths);
+			if (!refreshExcerpts) return;
 			for (const file of this.cardElements.keys()) {
 				const preview = this.inlineFields.get(file)?.excerpt;
 				if (!preview) continue;
+				if (paths) {
+					const lists = preview.parentElement?.querySelector<HTMLElement>(":scope > .vault-code-kanban-lists");
+					if (lists) this.icons.refreshKanbanLinks(lists, file.path, paths);
+					continue;
+				}
 				this.excerpts.delete(preview);
 				this.dirtyExcerpts.add(file);
 			}
-			this.titleKeys = new WeakMap();
-			this.scheduleRefresh();
+			if (!paths) {
+				this.titleKeys = new WeakMap();
+				this.scheduleRefresh();
+			}
 		}));
-		this.register(observeIconizeExplorer(this.app, paths => this.updateTitleIcons(paths)));
 		// Pick up changes made elsewhere when the board comes back into focus.
 		this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { if (leaf === this.leaf) this.updateTitleIcons(); }));
 	}
@@ -282,6 +289,7 @@ export class KanbanView extends ItemView {
 		this.contentEl.toggleClass("hide-covers", !this.covers);
 		this.contentEl.toggleClass("color-card-titles", this.colorCardTitles);
 		this.updateTabTitle();
+		if (!reuse) this.icons.scheduleChromeRefresh();
 		this.updateHeaderActions(this);
 		if (!board) { this.contentEl.createDiv({ text: t("kanbanMissing") }); return; }
 		if (!order) { this.contentEl.createDiv({ cls: "vault-code-kanban-message", text: t("kanbanInvalidFile", this.markerPath.split("/").pop() ?? KANBAN_FILENAME) }); return; }
@@ -363,11 +371,11 @@ export class KanbanView extends ItemView {
 				void this.toggleCardTask(file, value, offset, checkbox);
 			});
 			const lists = wrapper.querySelector<HTMLElement>(":scope > .vault-code-kanban-lists");
-			if (lists) renderIconShortcodes(this.app, lists);
+			if (lists) this.icons.renderKanban(lists, file.path);
 		} else if (text) {
 			preview.removeAttribute("aria-labelledby");
 			preview.setText(text);
-			renderIconShortcodes(this.app, preview);
+			this.icons.renderKanban(preview, file.path);
 		} else {
 			this.labelEmptyExcerpt(preview);
 		}
@@ -752,14 +760,14 @@ export class KanbanView extends ItemView {
 		}
 	}
 
-	/** Sets a column or card title, led by the icon Iconize gives that folder or note. Returns whether anything changed. */
+	/** Sets a column or card title, led by the icon assigned to that folder or note. Returns whether anything changed. */
 	private setTitle(button: HTMLButtonElement, text: string, path?: string, folder = false): boolean {
-		const icon = path ? pathIcon(this.app, path, folder) : undefined;
+		const icon = path ? this.icons.pathIcon(path, folder) : undefined;
 		const key = JSON.stringify([text, icon?.name, icon?.color]);
 		if (this.titleKeys.get(button) === key) return false;
 		this.titleKeys.set(button, key);
 		button.setText(text);
-		const hasIcon = icon && prependPathIcon(this.app, button, icon);
+		const hasIcon = icon && this.icons.prependKanbanIcon(button, icon);
 		if (folder && !hasIcon && button.hasClass("vault-code-kanban-card-title")) {
 			const fallback = button.createSpan({ cls: "vault-code-kanban-icon vault-code-kanban-folder-icon", attr: { "aria-hidden": "true" } });
 			setIcon(fallback, "folder");
@@ -1149,6 +1157,7 @@ export class KanbanView extends ItemView {
 		if (this.isEditing()) return;
 		const menu = createCustomMenu();
 		menu.addItem(item => item.setTitle(t("modalButtonRename")).setIcon("pencil").onClick(() => this.editCardTitle(folder)));
+		this.icons.addChangeIconMenuItem(menu, folder);
 		menu.addItem(item => item.setTitle(t("kanbanOpen")).setIcon("columns-3").onClick(() => this.openFolderAsKanban(folder)));
 		const explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
 		menu.addItem(item => item.setTitle(t("revealInFileExplorer")).setIcon("folder-open").setDisabled(!explorer).onClick(() => {
@@ -1177,6 +1186,7 @@ export class KanbanView extends ItemView {
 		const menu = createCustomMenu();
 		menu.addItem(item => item.setTitle(t("modalButtonRename")).setIcon("pencil").onClick(editTitle));
 		menu.addItem(item => item.setTitle(t("kanbanEditDescription")).setIcon("align-left").onClick(editDescription));
+		this.icons.addChangeIconMenuItem(menu, file);
 		menu.addItem(item => item.setTitle(t("kanbanDuplicateCard")).setIcon("copy").onClick(() => this.duplicateCard(file)));
 		menu.addItem(item => item.setTitle(t("kanbanOpenNote")).setIcon("external-link").onClick(() => this.openCardNote(file)));
 		menu.addSeparator();

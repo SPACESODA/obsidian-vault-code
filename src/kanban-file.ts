@@ -1,5 +1,9 @@
 export const KANBAN_FILENAME = "Board.kanban";
 
+export function kanbanMarkerPath(folder: string, markerPath: unknown): string {
+	return typeof markerPath === "string" ? markerPath : folder ? folder + "/" + KANBAN_FILENAME : KANBAN_FILENAME;
+}
+
 export type KanbanOrder = { columns: string[]; cards: Record<string, string[]> };
 export type KanbanOrders = Record<string, KanbanOrder>;
 export type KanbanUnsorted = { position: "first" | "last" | "hidden"; name?: string };

@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { build } from 'esbuild';
+
+const { outputFiles } = await build({
+  stdin: {
+    contents: 'export * from "./src/vault-icons-data"; export * from "./src/icon-packs"; export { VaultIconStore } from "./src/vault-icon-store"; export { VaultIconSuggest } from "./src/vault-icon-suggest";',
+    resolveDir: process.cwd(),
+    loader: 'ts',
+  },
+  bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian', '@codemirror/*'],
+});
+const module = { exports: {} };
+const require = createRequire(import.meta.url);
+const obsidian = { EditorSuggest: class { close() { this.context = null; } } };
+new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, id => id === 'obsidian' ? obsidian : require(id));
+const { VaultIconStore, VaultIconSuggest, iconCatalog, iconSuggestionQuery, nativeEmojiSuggestions, rankIconSuggestions, importIconizeData, normalizeVaultIcons, moveIconPaths, noteIconShortcodes, rememberIcon, hasIconAssignment, sameIconAssignments } = module.exports;
+const catalog = iconCatalog(['lucide-sofa', 'lucide-arrow-up-right', 'lucide-braces']);
+
+test('legacy Lucide codes and native emoji resolve without an external icon pack', () => {
+  assert.equal(catalog.resolve('LiArrowUpRight'), 'lucide-arrow-up-right');
+  assert.equal(catalog.shortcode('lucide-arrow-up-right'), 'LiArrowUpRight');
+  for (const emoji of ['📌', '👩🏽‍💻', '🇵🇹', '1️⃣']) assert.equal(catalog.resolve(emoji), emoji);
+  assert.equal(catalog.resolve('FaCustomIcon'), undefined);
+  assert.equal(catalog.resolve('📌 text'), undefined);
+});
+
+test('inline suggestions recognize unfinished colon shortcodes and can replace an existing one', () => {
+  assert.deepEqual(iconSuggestionQuery('Use :app', 8), { start: 4, end: 8, query: 'app' });
+  assert.deepEqual(iconSuggestionQuery('Use :app: as a marker', 8), { start: 4, end: 9, query: 'app' });
+  assert.deepEqual(iconSuggestionQuery('Use :appWindow: here', 8), { start: 4, end: 15, query: 'app' });
+  for (const text of ['Use :app:', 'Time 12:app', 'https://example.test/:app', 'Use \\:app', 'Use $$App-Win', ':123', ':']) {
+    assert.equal(iconSuggestionQuery(text, text.length), undefined, text);
+  }
+});
+
+test('inline suggestions rank exact and prefix icon names ahead of substring matches', () => {
+  const names = [
+    ['lucide-map-pin', 'LiMapPin', 'mappin'],
+    ['lucide-app-window', 'LiAppWindow', 'appwindow'],
+    ['lucide-apple', 'LiApple', 'apple'],
+  ];
+  const choices = names.map(([icon, shortcode, searchName]) => ({ icon, label: shortcode, shortcode, searchName, searchCode: shortcode.toLowerCase() }));
+  assert.deepEqual(rankIconSuggestions(choices, 'app', 2).map(x => x.shortcode), ['LiAppWindow', 'LiApple']);
+  assert.deepEqual(rankIconSuggestions(choices, 'LiApp-Window', 3).map(x => x.shortcode), ['LiAppWindow']);
+});
+
+test('inline suggestions mix Lucide icons with Unicode emoji and keep exact skin tones searchable', () => {
+  const apple = { icon: 'lucide-apple', label: 'LiApple', shortcode: 'LiApple', searchName: 'apple', searchCode: 'liapple' };
+  const choices = [apple, ...nativeEmojiSuggestions()];
+  assert.deepEqual(rankIconSuggestions(choices, 'apple', 12).slice(0, 4).map(choice => choice.icon), [
+    'lucide-apple', '🍍', '🍎', '🍏',
+  ]);
+  const wave = rankIconSuggestions(choices, 'waving_hand', 12);
+  assert.equal(wave[0].icon, '👋');
+  const skinTone = rankIconSuggestions(choices, 'waving_hand_medium_skin_tone', 12)[0];
+  assert.equal(skinTone.icon, '👋🏽');
+  assert.equal(skinTone.shortcode, undefined);
+});
+
+test('selecting native emoji replaces the trigger with the glyph in one editor transaction', () => {
+  const cursor = { line: 0, ch: 6 };
+  const file = { extension: 'md' };
+  const remembered = [];
+  const edits = [];
+  const editor = {
+    getLine: () => ':apple:',
+    getCursor: () => cursor,
+    somethingSelected: () => false,
+    listSelections: () => [{ anchor: cursor }],
+    transaction: (...args) => edits.push(args),
+  };
+  const suggest = new VaultIconSuggest({}, () => ['lucide-apple'], () => 'LiApple', () => {}, () => true, icon => remembered.push(icon));
+  suggest.context = { ...suggest.onTrigger(cursor, editor, file), editor, file };
+  const result = suggest.getSuggestions(suggest.context).find(choice => choice.label === 'red apple');
+  assert.ok(result);
+  suggest.selectSuggestion(result);
+  assert.deepEqual(edits, [[{
+    changes: [{ from: { line: 0, ch: 0 }, to: { line: 0, ch: 7 }, text: '🍎' }],
+    selection: { from: { line: 0, ch: 2 } },
+  }, 'input.complete']]);
+  assert.deepEqual(remembered, ['🍎']);
+});
+
+test('bundled icon packs are available and shortcodes preserve icon families and Phosphor styles', () => {
+  const { availablePackIcons, packIconSvg } = module.exports;
+  const allIcons = availablePackIcons();
+  assert.ok(allIcons.includes('phosphor-regular-star'));
+  assert.ok(allIcons.includes('phosphor-fill-star'));
+  assert.ok(allIcons.includes('hugeicons-apple'));
+  for (const icon of allIcons) {
+    const shortcode = catalog.shortcode(icon);
+    assert.ok(/^\w{1,64}$/.test(shortcode), icon);
+    assert.equal(catalog.resolve(shortcode), icon);
+  }
+  assert.equal(catalog.resolve('PhStar'), 'phosphor-regular-star');
+  assert.equal(catalog.resolve('PhFillStar'), 'phosphor-fill-star');
+  assert.equal(catalog.resolve('HuApple'), 'hugeicons-apple');
+  assert.notEqual(packIconSvg('phosphor-regular-star'), packIconSvg('phosphor-fill-star'));
+  assert.match(packIconSvg('hugeicons-apple'), /stroke="currentColor"/);
+  assert.equal(packIconSvg('hugeicons-does-not-exist'), undefined);
+});
+
+test('Iconize migration previews compatible paths and colors without overwriting assigned icons', () => {
+  const preview = importIconizeData({
+    settings: { iconIdentifier: '$$', rules: [{ rule: '.*', icon: 'LiSofa' }], iconColor: '#ffffff' },
+    packMetadata: { prefix: 'Fa', name: 'Custom' },
+    mode: 'native',
+    '/outside.md': 'LiSofa',
+    'Folder/../outside.md': 'LiSofa',
+    'Folder/Test.md': { iconName: 'LiSofa', iconColor: '#aabbcc' },
+    'Folder': '📌',
+    'Existing.md': 'LiSofa',
+    'Missing.md': 'LiSofa',
+    'Custom.md': 'FaCustomIcon',
+    'Folder/Invalid color.md': { iconName: 'LiSofa', iconColor: 'invalid' },
+    'Folder/Empty.md': { iconName: null },
+  }, catalog.resolve, path => path !== 'Missing.md', path => path === 'Existing.md');
+  assert.deepEqual(preview, {
+    assignments: [
+      ['Folder/Test.md', { name: 'lucide-sofa', color: '#aabbcc' }],
+      ['Folder', { name: '📌' }],
+      ['Folder/Invalid color.md', { name: 'lucide-sofa' }],
+    ],
+    skipped: [['Existing.md', 'existing'], ['Missing.md', 'missing'], ['Custom.md', 'unsupported']],
+    delimiter: '$$',
+  });
+});
+
+test('migration rejects invalid roots and deduplicates Unicode paths without normalizing away traversal', () => {
+  assert.equal(importIconizeData([], catalog.resolve, () => true, () => false), null);
+  assert.equal(importIconizeData(null, catalog.resolve, () => true, () => false), null);
+  const preview = importIconizeData({
+    'Cafe\u0301.md': 'LiSofa',
+    'Café.md': 'LiBraces',
+    'Folder//A.md': 'LiSofa',
+    settings: { iconIdentifier: 'letters' },
+  }, catalog.resolve, () => true, () => false);
+  assert.deepEqual(preview.assignments, [['Café.md', { name: 'lucide-sofa' }]]);
+  assert.equal(preview.delimiter, undefined);
+  assert.deepEqual(preview.skipped, []);
+});
+
+test('migration can continue after unrelated Iconize updates but detects changes to the previewed assignments', () => {
+  const plan = input => importIconizeData(input, catalog.resolve, () => true, () => false).assignments;
+  const original = plan({ 'A.md': { iconName: 'LiSofa', iconColor: '#aabbcc' }, 'B.md': '📌' });
+  const same = plan({ 'B.md': '📌', 'A.md': { iconName: 'LiSofa', iconColor: '#AABBCC' }, settings: { recentlyUsedIcons: ['LiBraces'] } });
+  assert.equal(sameIconAssignments(original, same), true);
+  assert.equal(sameIconAssignments(original, plan({ 'B.md': '📌' })), false);
+  assert.equal(sameIconAssignments(original, plan({ 'A.md': 'LiBraces', 'B.md': '📌' })), false);
+  assert.equal(sameIconAssignments(original, plan({ 'C.md': 'LiSofa', 'B.md': '📌' })), false);
+});
+
+test('folder moves and deletions update only exact paths and descendants', () => {
+  const settings = normalizeVaultIcons({ assignments: { Folder: '📁', 'Folder/A.md': '📌', 'Folder two/A.md': '📝' } });
+  const moved = moveIconPaths(settings.assignments, 'Folder', 'New folder');
+  assert.deepEqual(moved, { 'New folder': { name: '📁' }, 'New folder/A.md': { name: '📌' } });
+  assert.deepEqual(settings.assignments, { 'Folder two/A.md': { name: '📝' } });
+  const assignments = { ...settings.assignments, ...moved };
+  moveIconPaths(assignments, 'New folder');
+  assert.deepEqual(assignments, settings.assignments);
+  assert.equal(hasIconAssignment(assignments, 'constructor'), false);
+});
+
+test('removing a folder icon leaves icons on files and subfolders inside it', () => {
+  const assignments = { Folder: { name: '📁' }, 'Folder/Subfolder': { name: '📌' }, 'Folder/Note.md': { name: '📝' } };
+  moveIconPaths(assignments, 'Folder', undefined, false);
+  assert.deepEqual(assignments, { 'Folder/Subfolder': { name: '📌' }, 'Folder/Note.md': { name: '📝' } });
+});
+
+test('recents stay unique and limited to five, and escaped shortcodes stay literal', () => {
+  assert.deepEqual(rememberIcon(['a', 'b', 'c', 'd', 'e'], 'd'), ['d', 'a', 'b', 'c', 'e']);
+  assert.deepEqual(rememberIcon(['a', 'b', 'c', 'd', 'e'], 'f'), ['f', 'a', 'b', 'c', 'd']);
+  assert.deepEqual(noteIconShortcodes(String.raw`\:LiSofa: \\:LiSofa:`), [{ index: 12, length: 8, name: 'LiSofa' }]);
+});
+
+test('a previous custom delimiter renders alongside colon shortcodes without rewriting notes', () => {
+  const { legacyDelimiters } = normalizeVaultIcons({ delimiter: '$$', legacyDelimiters: ['::', '$$', ':', 'letters', null] });
+  assert.deepEqual(legacyDelimiters, ['::', '$$']);
+  assert.deepEqual(normalizeVaultIcons({ delimiter: '$$' }).legacyDelimiters, ['$$']);
+  const text = String.raw`:LiSofa: $$LiBraces$$ ::PhStar:: \::HuCat::`;
+  assert.deepEqual(noteIconShortcodes(text, legacyDelimiters).map(({ index, length }) => text.slice(index, index + length)), [
+    ':LiSofa:', '$$LiBraces$$', '::PhStar::',
+  ]);
+});
+
+function iconAdapter(files) {
+  return {
+    async exists(path) { return files.has(path); },
+    async read(path) { return files.get(path); },
+    async write(path, source) { files.set(path, source); },
+    async remove(path) { files.delete(path); },
+    async copy(from, to) {
+      if (files.has(to)) throw Error('Destination already exists');
+      files.set(to, files.get(from));
+    },
+    async process(path, update) {
+      const source = update(files.get(path));
+      files.set(path, source);
+      return source;
+    },
+  };
+}
+
+test('legacy icons migrate once, and an empty existing assignment file stays authoritative', async () => {
+  const path = '.obsidian/plugins/vault-code/icons.json';
+  const legacy = { Folder: { name: 'lucide-pin', color: '#123456' }, 'Folder/Note.md': { name: '📌' } };
+  const files = new Map();
+  const store = new VaultIconStore(iconAdapter(files), path);
+  assert.deepEqual(await store.load(legacy), legacy);
+  assert.deepEqual(JSON.parse(files.get(path)), { version: 1, assignments: legacy });
+  assert.deepEqual([...files.keys()], [path]);
+  await store.save({});
+  assert.deepEqual(await new VaultIconStore(iconAdapter(files), path).load(legacy), {});
+});
+
+test('an external restore or an invalid assignment file is protected from a stale save', async () => {
+  const path = '.obsidian/plugins/vault-code/icons.json';
+  const files = new Map();
+  const store = new VaultIconStore(iconAdapter(files), path);
+  await store.load({});
+  assert.equal(files.has(path), false);
+  const restored = JSON.stringify({ version: 1, assignments: { Folder: { name: '📌' } } });
+  files.set(path, restored);
+  await assert.rejects(store.save({ Folder: { name: '📁' } }), /Destination already exists/);
+  assert.equal(files.get(path), restored);
+
+  const reloaded = new VaultIconStore(iconAdapter(files), path);
+  await reloaded.load({});
+  files.set(path, '{"version":2,"assignments":{}}');
+  await assert.rejects(reloaded.save({ Folder: { name: '📁' } }), /changed on disk/);
+  const invalid = new VaultIconStore(iconAdapter(files), path);
+  await assert.rejects(invalid.load({}), /Invalid icon assignments file/);
+  await assert.rejects(invalid.save({ Folder: { name: '📁' } }), /could not be loaded/);
+  assert.equal(files.get(path), '{"version":2,"assignments":{}}');
+});
+
+test('valid external assignments can be reloaded before retrying without restarting the plugin', async () => {
+  const path = 'icons.json';
+  const original = { Folder: { name: 'lucide-pin' } };
+  const external = { ...original, 'Remote.md': { name: 'lucide-star' } };
+  const files = new Map([[path, JSON.stringify({ version: 1, assignments: original })]]);
+  const store = new VaultIconStore(iconAdapter(files), path);
+  await store.load({});
+  files.set(path, JSON.stringify({ version: 1, assignments: external }));
+  await assert.rejects(store.save({ ...original, 'Local.md': { name: 'lucide-sofa' } }), /changed on disk/);
+  assert.deepEqual(await store.reloadIfChanged(), external);
+  assert.equal(await store.reloadIfChanged(), undefined);
+  const retried = { ...external, 'Local.md': { name: 'lucide-sofa' } };
+  await store.save(retried);
+  assert.deepEqual(JSON.parse(files.get(path)).assignments, retried);
+});

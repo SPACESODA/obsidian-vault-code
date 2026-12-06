@@ -1,3 +1,6 @@
+import { VaultIcons } from "./vault-icons";
+import { normalizeVaultIcons, type VaultIconSettings } from "./vault-icons-data";
+import { VaultIconStore } from "./vault-icon-store";
 import { KANBAN_VIEW, KanbanView, remapKanbanOrders } from "./kanban-view";
 import { KANBAN_FILENAME, relativeKanbanOrder, writeKanbanFile, type KanbanOrders } from "./kanban-file";
 import { FileViewMemory, newFileViewPosition, type FileViewPosition } from "./file-view-memory";
@@ -118,7 +121,7 @@ import { DATA_PREVIEW_EXTENSIONS, PREVIEW_LIMITS } from "./file-preview-data";
 import { FilePreviewRenderer, formatPreviewError } from "./file-preview";
 import { PreviewSaveGuard, previewLineEnding, previewDocumentBytes, decodePreviewBytes, tableEditModel, type CellChange } from "./file-preview-edit";
 import { t, setLanguage, SUPPORTED_LANGUAGES } from "./i18n";
-import { BUILTIN_EXTENSION_COUNT, additionalEditorExtensions, editableEditorExtensions } from "./editor-extensions";
+import { BUILTIN_EXTENSION_COUNT, VIEW_TYPE_DOTFILE, additionalEditorExtensions, editableEditorExtensions } from "./editor-extensions";
 import { normalizeEditorFontScale } from "./editor-font-scale";
 import { ensureChatPropertyTypes } from "./ai-chat-property-types";
 import { ExternalFolderFeature } from "./external-folders-ui";
@@ -195,7 +198,7 @@ export function openInDefaultBrowser(url: string): void {
 	}
 }
 
-export const VIEW_TYPE_DOTFILE = "vault-code-editor";
+export { VIEW_TYPE_DOTFILE } from "./editor-extensions";
 
 /** Formats that support visual live-preview toggling inside the editor. */
 export const PREVIEWABLE_EXTENSIONS = new Set(["svg", "html", "htm", "mjml", ...DATA_PREVIEW_EXTENSIONS]);
@@ -648,6 +651,7 @@ interface PrivateAdapter {
 /* ── Settings ──────────────────────────────────────────────── */
 
 interface VaultCodeSettings {
+	icons: VaultIconSettings;
 	kanbanOrders: KanbanOrders;
 	/** Recent files is added to the left sidebar once; after that the user decides where it lives. */
 	recentFilesPlaced: boolean;
@@ -704,6 +708,7 @@ agent-chats/
 `;
 
 const DEFAULT_SETTINGS: VaultCodeSettings = {
+	icons: normalizeVaultIcons(undefined),
 	kanbanOrders: {},
 	recentFilesPlaced: false,
 	fileSearchPlaced: false,
@@ -5331,6 +5336,9 @@ export default class VaultCodePlugin extends Plugin {
 	private initializingIgnoreFiltering = true;
 	private rescanRunner = new CoalescedScan(() => this.scanVaultFolders());
 	settingsTab: VaultCodeSettingTab | null = null;
+	icons!: VaultIcons;
+	private iconStore!: VaultIconStore;
+	private legacyIconAssignments: unknown;
 	aiService!: AIService;
 	aiStorage!: AIStorage;
 	private aiChatRibbonIconEl: HTMLElement | null = null;
@@ -5346,6 +5354,7 @@ export default class VaultCodePlugin extends Plugin {
 		// Registering a view can immediately restore it during startup or hot reload.
 		// Its settings and ignore policy must already be ready before onOpen runs.
 		await this.initializeIgnoreFiltering();
+		this.icons = this.addChild(new VaultIcons(this, this.settings.icons, this.iconStore, () => this.saveSettings()));
 		this.syncAIChatFeatures();
 		if (Platform.isDesktop) this.addChild(new WebPageSave(this.app));
 		if (Platform.isDesktop) {
@@ -5366,6 +5375,7 @@ export default class VaultCodePlugin extends Plugin {
 			leaf,
 			view => this.updateLeafHeaderActions(leaf, view),
 			folder => this.openFolderAsKanban(folder),
+			this.icons,
 		));
 		this.registerView(RECENT_FILES_VIEW, leaf => new RecentFilesView(leaf, file => this.isPathIgnored(file.path, false)));
 		this.registerHoverLinkSource(RECENT_FILES_VIEW, { display: t("recentTitle"), defaultMod: true });
@@ -7524,6 +7534,16 @@ export default class VaultCodePlugin extends Plugin {
 	async loadSettings() {
 		const loaded = (await this.loadData()) as Partial<VaultCodeSettings> | null;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded ?? {});
+		this.settings.icons = normalizeVaultIcons(loaded?.icons);
+		this.legacyIconAssignments = loaded?.icons?.assignments;
+		const pluginFolder = this.manifest.dir ?? this.app.vault.configDir + "/plugins/" + this.manifest.id;
+		this.iconStore = new VaultIconStore(this.app.vault.adapter, normalizePath(pluginFolder + "/icons.json"));
+		try {
+			this.settings.icons.assignments = await this.iconStore.load(this.settings.icons.assignments);
+			this.legacyIconAssignments = undefined;
+		} catch {
+			new Notice(t("iconsStoreReadFailed"));
+		}
 		this.settings.enableSendToChatIcon = loaded?.enableSendToChatIcon !== false;
 		this.settings.editorFontScale = normalizeEditorFontScale(loaded?.editorFontScale);
 		this.settings.aiConnections = normalizeConnections(loaded?.aiConnections);
@@ -7537,12 +7557,32 @@ export default class VaultCodePlugin extends Plugin {
 		// Migrate the old full list to additions without losing user-defined extensions.
 		this.settings.customFileExtensions = additionalEditorExtensions(loaded?.customFileExtensions);
 		if (loaded && loaded.customFileExtensions !== this.settings.customFileExtensions) await this.saveSettings();
+		else if (loaded?.icons?.assignments !== undefined && this.legacyIconAssignments === undefined) {
+			try { await this.saveSettings(); }
+			catch { new Notice(t("iconsSaveFailed")); }
+		}
 
 		setLanguage(this.settings.language);
 	}
 
 	async saveSettings() {
-		await this.saveData(this.settings);
+		const { legacyDelimiters, titlePosition, recent } = this.settings.icons;
+		const icons = legacyDelimiters.length ? { legacyDelimiters, titlePosition, recent } : { titlePosition, recent };
+		await this.saveData({
+			...this.settings,
+			icons: this.legacyIconAssignments === undefined ? icons : { ...icons, assignments: this.legacyIconAssignments },
+		});
+	}
+
+	async resetSettings(): Promise<void> {
+		this.settings = {
+			...DEFAULT_SETTINGS,
+			icons: this.settings.icons,
+			aiProviderLastModel: { ...DEFAULT_SETTINGS.aiProviderLastModel },
+			aiConnections: [],
+		};
+		this.updateLanguage();
+		await this.icons.resetPreferences();
 	}
 
 	/* ── show all file types ───────────────────────────────── */
@@ -9913,6 +9953,9 @@ class VaultCodeSettingTab extends PluginSettingTab {
 			}
 		}
 
+		createSectionHeading(t("iconsSettings"), "shapes");
+		this.plugin.icons.displaySettings(containerEl);
+
 		let isConfirmingReset = false;
 		let resetTimeoutId: number | null = null;
 
@@ -9947,13 +9990,7 @@ class VaultCodeSettingTab extends PluginSettingTab {
 						isConfirmingReset = false;
 						button.buttonEl.removeClass("is-confirming");
 
-						this.plugin.settings = {
-							...DEFAULT_SETTINGS,
-							aiProviderLastModel: { ...DEFAULT_SETTINGS.aiProviderLastModel },
-						aiConnections: [],
-						};
-						this.plugin.updateLanguage();
-						await this.plugin.saveSettings();
+						await this.plugin.resetSettings();
 						this.plugin.applyShowAllFileTypes();
 						await this.plugin.reloadAllIgnoreRules();
 						this.plugin.applyFileExplorerFiltering();

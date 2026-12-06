@@ -25,6 +25,10 @@ function iconize(app: App): IconizePlugin | undefined {
 	return plugins?.getPlugin?.(ICONIZE_ID) as IconizePlugin | undefined ?? undefined;
 }
 
+export function iconizeEnabled(app: App): boolean {
+	return !!iconize(app);
+}
+
 /** Calls `listener` whenever Iconize finishes loading its icon packs. Returns the unsubscribe function. */
 export function onIconizeLoaded(app: App, listener: () => void): () => void {
 	const events = iconize(app)?.api?.getEventEmitter?.();
