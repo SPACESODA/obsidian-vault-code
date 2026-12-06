@@ -520,6 +520,8 @@ export const de: TranslationSchema = {
 	folderPathInvalid: "Der Ordnerpfad darf weder '.' noch '..' enthalten.",
 	editorPlainText: "Nur Text",
 	// Web Viewer HTML export
+	weblocInvalid: "Dieser Weblink enthält keine gültige HTTP- oder HTTPS-Adresse.",
+	weblocOpenFailed: "Der Weblink konnte nicht geöffnet werden.",
 	webSaveDom: "Seite als HTML (DOM) speichern",
 	webSaveSource: "Seitenquelltext als HTML speichern",
 	webSaveToVault: "Im Vault speichern",

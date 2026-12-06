@@ -143,6 +143,7 @@ import { agentSelectionExtension } from "./ai-selection-extension";
 import type { SelectionQuote } from "./ai-selection";
 import { sizeSvgPreview } from "./svg-preview";
 import { WebViewerChat } from "./ai-web-context";
+import { WEBLOC_MAX_BYTES, weblocUrl } from "./webloc";
 import { ReadingSelectionChat } from "./ai-reading-selection";
 import { HtmlPreviewSelection } from "./html-preview-selection";
 import { createCustomMenu } from "./custom-menu";
@@ -7336,6 +7337,30 @@ export default class VaultCodePlugin extends Plugin {
 
 	/* ── workspace leaf openFile patch ─────────────────────── */
 
+	private async openWebloc(file: TFile, leaf: WorkspaceLeaf, openState: OpenViewState | undefined, current: () => boolean): Promise<void> {
+		try {
+			const url = file.stat.size <= WEBLOC_MAX_BYTES ? weblocUrl(await this.app.vault.readBinary(file)) : undefined;
+			if (!current()) return;
+			if (!url) {
+				new Notice(t("weblocInvalid"));
+				return;
+			}
+			const viewer = (this.app as App & {
+				internalPlugins?: {
+					getEnabledPluginById?: (id: string) => { openUrl?: (url: string, newTab: boolean, active: boolean) => void } | undefined;
+				};
+			}).internalPlugins?.getEnabledPluginById?.("webviewer");
+			const active = openState?.active ?? true;
+			if (viewer && !Platform.isMobileApp) {
+				const target = this.isLeafDirty(leaf) ? this.app.workspace.getLeaf("tab") : leaf;
+				await target.setViewState({ type: "webviewer", active, state: { url, title: url, navigate: true } });
+			} else if (viewer?.openUrl) viewer.openUrl(url, false, active);
+			else openInDefaultBrowser(url);
+		} catch {
+			if (current()) new Notice(t("weblocOpenFailed"));
+		}
+	}
+
 	private patchWorkspaceLeaf() {
 		const proto = WorkspaceLeaf.prototype as unknown as {
 			openFile: (file: TFile, openState?: OpenViewState) => Promise<void>;
@@ -7345,6 +7370,7 @@ export default class VaultCodePlugin extends Plugin {
 		if (!this.originalOpenFile) {
 			this.originalOpenFile = proto.openFile;
 			const origOpenFile = this.originalOpenFile;
+			const shortcuts = new WeakMap<WorkspaceLeaf, symbol>();
 			// eslint-disable-next-line @typescript-eslint/no-this-alias -- Needed to preserve plugin reference in patched method
 			const plugin = this;
 
@@ -7353,6 +7379,14 @@ export default class VaultCodePlugin extends Plugin {
 				file: TFile,
 				openState?: OpenViewState,
 			): Promise<void> {
+				shortcuts.delete(this);
+				if (file instanceof TFile && file.extension.toLowerCase() === "webloc") {
+					const view = this.view;
+					const request = Symbol();
+					shortcuts.set(this, request);
+					await plugin.openWebloc(file, this, openState, () => !plugin.unloading && this.view === view && shortcuts.get(this) === request);
+					return;
+				}
 				// Intercept unsupported files: prevent external app launch on single click,
 				// while allowing double-click to open in default app if enabled.
 				if (file instanceof TFile && plugin.isUnsupportedFile(file)) {

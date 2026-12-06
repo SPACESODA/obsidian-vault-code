@@ -520,6 +520,8 @@ export const ru: TranslationSchema = {
 	folderPathInvalid: "Путь к папке не может содержать '.' или '..'.",
 	editorPlainText: "Обычный текст",
 	// Web Viewer HTML export
+	weblocInvalid: "В этом интернет-ярлыке нет допустимой ссылки HTTP или HTTPS.",
+	weblocOpenFailed: "Не удалось открыть интернет-ярлык.",
 	webSaveDom: "Сохранить страницу как HTML (DOM)",
 	webSaveSource: "Сохранить исходный код страницы как HTML",
 	webSaveToVault: "Сохранить в хранилище",

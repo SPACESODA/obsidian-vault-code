@@ -1542,7 +1542,8 @@ export class KanbanView extends ItemView {
 			};
 			const track = () => {
 				const rail = this.rail;
-				if (!active || !rail) return;
+				if (!active) return;
+				if (!rail?.isConnected || !source.isConnected || !rail.getClientRects().length) { finish(false); return; }
 				place();
 				if (!reduce) steer();
 				autoscroll(rail);
@@ -1554,6 +1555,8 @@ export class KanbanView extends ItemView {
 				if (active) return;
 				if (!source.isConnected || !this.rail || this.busy || this.isEditing()) { finish(false); return; }
 				active = true;
+				// Capture on the board because the card can move between columns during the drag.
+				try { this.contentEl.setPointerCapture(event.pointerId); } catch { /* Pointer is no longer active. */ }
 				const rect = source.getBoundingClientRect();
 				grab = { x: startX - rect.left, y: startY - rect.top };
 				// Desktop columns are as tall as the tallest one; lift only the painted part, down to its footer.
@@ -1591,6 +1594,7 @@ export class KanbanView extends ItemView {
 			const finish = (commit: boolean) => {
 				if (controller.signal.aborted) return;
 				controller.abort();
+				if (this.contentEl.hasPointerCapture(event.pointerId)) this.contentEl.releasePointerCapture(event.pointerId);
 				win.clearTimeout(timer);
 				win.cancelAnimationFrame(frame);
 				this.stopDrag = undefined;
@@ -1616,6 +1620,7 @@ export class KanbanView extends ItemView {
 			if (!immediate) timer = win.setTimeout(activate, 380);
 			win.addEventListener("pointermove", move => {
 				if (move.pointerId !== event.pointerId) return;
+				if (move.pointerType === "mouse" && (move.buttons & 1) === 0) { finish(false); return; }
 				x = move.clientX;
 				y = move.clientY;
 				if (!active) {
@@ -1637,6 +1642,11 @@ export class KanbanView extends ItemView {
 				finish(validDrop);
 			}, options);
 			win.addEventListener("pointercancel", cancel => { if (cancel.pointerId === event.pointerId) finish(false); }, options);
+			this.contentEl.addEventListener("lostpointercapture", lost => {
+				if (lost.target === this.contentEl && lost.pointerId === event.pointerId) finish(false);
+			}, options);
+			win.addEventListener("wheel", () => { if (active) finish(false); }, { ...options, passive: true, capture: true });
+			doc.addEventListener("visibilitychange", () => { if (doc.hidden) finish(false); }, options);
 			win.addEventListener("blur", () => finish(false), options);
 			win.addEventListener("keydown", key => {
 				if (key.key === "Escape" && active) { key.preventDefault(); finish(false); }

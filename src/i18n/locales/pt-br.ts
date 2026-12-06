@@ -520,6 +520,8 @@ export const ptBr: TranslationSchema = {
 	folderPathInvalid: "O caminho da pasta não pode conter '.' nem '..'.",
 	editorPlainText: "Texto simples",
 	// Web Viewer HTML export
+	weblocInvalid: "Este atalho da Web não contém um link HTTP ou HTTPS válido.",
+	weblocOpenFailed: "Não foi possível abrir o atalho da Web.",
 	webSaveDom: "Salvar página como HTML (DOM)",
 	webSaveSource: "Salvar código-fonte da página como HTML",
 	webSaveToVault: "Salvar no cofre",

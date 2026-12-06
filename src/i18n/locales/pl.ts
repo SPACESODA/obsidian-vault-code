@@ -520,6 +520,8 @@ export const pl: TranslationSchema = {
 	folderPathInvalid: "Ścieżka folderu nie może zawierać „.” ani „..”.",
 	editorPlainText: "Zwykły tekst",
 	// Web Viewer HTML export
+	weblocInvalid: "Ten skrót internetowy nie zawiera prawidłowego linku HTTP ani HTTPS.",
+	weblocOpenFailed: "Nie udało się otworzyć skrótu internetowego.",
 	webSaveDom: "Zapisz stronę jako HTML (DOM)",
 	webSaveSource: "Zapisz źródło strony jako HTML",
 	webSaveToVault: "Zapisz w sejfie",

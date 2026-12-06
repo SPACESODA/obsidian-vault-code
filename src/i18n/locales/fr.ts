@@ -520,6 +520,8 @@ export const fr: TranslationSchema = {
 	folderPathInvalid: "Le chemin du dossier ne peut pas contenir '.' ou '..'.",
 	editorPlainText: "Texte brut",
 	// Web Viewer HTML export
+	weblocInvalid: "Ce raccourci web ne contient aucun lien HTTP ou HTTPS valide.",
+	weblocOpenFailed: "Impossible d’ouvrir le raccourci web.",
 	webSaveDom: "Enregistrer la page en HTML (DOM)",
 	webSaveSource: "Enregistrer le code source de la page en HTML",
 	webSaveToVault: "Enregistrer dans le coffre",

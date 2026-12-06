@@ -518,6 +518,8 @@ export const en = {
 	folderPathInvalid: "Folder path cannot contain '.' or '..'.",
 	editorPlainText: "Plain text",
 	// Web Viewer HTML export
+	weblocInvalid: "This web shortcut does not contain a valid HTTP or HTTPS link.",
+	weblocOpenFailed: "Could not open the web shortcut.",
 	webSaveDom: "Save page as HTML (DOM)",
 	webSaveSource: "Save page source as HTML",
 	webSaveToVault: "Save to vault",

@@ -520,6 +520,8 @@ export const it: TranslationSchema = {
 	folderPathInvalid: "Il percorso della cartella non può contenere '.' o '..'.",
 	editorPlainText: "Testo semplice",
 	// Web Viewer HTML export
+	weblocInvalid: "Questo collegamento web non contiene un URL HTTP o HTTPS valido.",
+	weblocOpenFailed: "Impossibile aprire il collegamento web.",
 	webSaveDom: "Salva pagina come HTML (DOM)",
 	webSaveSource: "Salva il sorgente della pagina come HTML",
 	webSaveToVault: "Salva nel vault",

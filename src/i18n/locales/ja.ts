@@ -520,6 +520,8 @@ export const ja: TranslationSchema = {
 	folderPathInvalid: "フォルダーのパスに '.' や '..' は使用できません。",
 	editorPlainText: "プレーンテキスト",
 	// Web Viewer HTML export
+	weblocInvalid: "このウェブショートカットに有効な HTTP または HTTPS のリンクがありません。",
+	weblocOpenFailed: "ウェブショートカットを開けませんでした。",
 	webSaveDom: "ページを HTML (DOM) として保存",
 	webSaveSource: "ページのソースを HTML として保存",
 	webSaveToVault: "保管庫に保存",

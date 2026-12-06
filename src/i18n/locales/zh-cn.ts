@@ -520,6 +520,8 @@ export const zhCn: TranslationSchema = {
 	folderPathInvalid: "文件夹路径不能包含 '.' 或 '..'。",
 	editorPlainText: "纯文本",
 	// Web Viewer HTML export
+	weblocInvalid: "此网页快捷方式不包含有效的 HTTP 或 HTTPS 链接。",
+	weblocOpenFailed: "无法打开网页快捷方式。",
 	webSaveDom: "将网页另存为 HTML (DOM)",
 	webSaveSource: "将网页源代码另存为 HTML",
 	webSaveToVault: "保存到仓库",

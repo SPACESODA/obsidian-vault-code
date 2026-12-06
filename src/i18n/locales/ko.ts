@@ -520,6 +520,8 @@ export const ko: TranslationSchema = {
 	folderPathInvalid: "폴더 경로에는 '.' 또는 '..'를 사용할 수 없습니다.",
 	editorPlainText: "일반 텍스트",
 	// Web Viewer HTML export
+	weblocInvalid: "이 웹 바로 가기에 유효한 HTTP 또는 HTTPS 링크가 없습니다.",
+	weblocOpenFailed: "웹 바로 가기를 열 수 없습니다.",
 	webSaveDom: "페이지를 HTML (DOM)로 저장",
 	webSaveSource: "페이지 소스를 HTML로 저장",
 	webSaveToVault: "보관함에 저장",

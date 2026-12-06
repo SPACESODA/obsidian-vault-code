@@ -520,6 +520,8 @@ export const zhTw: TranslationSchema = {
 	folderPathInvalid: "資料夾路徑不能包含 '.' 或 '..'。",
 	editorPlainText: "純文字",
 	// Web Viewer HTML export
+	weblocInvalid: "此網頁捷徑沒有有效的 HTTP 或 HTTPS 連結。",
+	weblocOpenFailed: "無法開啟網頁捷徑。",
 	webSaveDom: "將網頁另存為 HTML (DOM)",
 	webSaveSource: "將網頁原始碼另存為 HTML",
 	webSaveToVault: "存入儲存庫",

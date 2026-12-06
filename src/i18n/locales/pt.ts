@@ -279,6 +279,8 @@ export const pt: TranslationSchema = {
 	aiConnectionUrlInvalid: "Utilize um URL de base HTTP ou HTTPS sem credenciais incorporadas.",
 	aiConnectionIdInvalid: "ID de ligação inválido.",
 	aiResponseIncomplete: "O pedido ao modelo não foi concluído.",
+	weblocInvalid: "Este atalho para a Web não contém uma ligação HTTP ou HTTPS válida.",
+	weblocOpenFailed: "Não foi possível abrir o atalho para a Web.",
 	webSaveDom: "Guardar página como HTML (DOM)",
 	webSaveSource: "Guardar código-fonte da página como HTML",
 	webSaveToVault: "Guardar no vault",
