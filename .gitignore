@@ -20,7 +20,9 @@ npm-debug.log
 .obsidian/plugins/
 .obsidian/workspace.json
 .obsidian/bookmarks.json
-data.json
+/data.json
+/icons.json
+/icons.json.*.tmp
 
 # Folders and Files
 agent-chats/
