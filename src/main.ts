@@ -2774,6 +2774,7 @@ export class DotfileView extends TextFileView {
 	}
 
 	override async onLoadFile(file: TFile): Promise<void> {
+		if (file !== this.file) return;
 		if (this.positionFile !== file) {
 			this.viewPosition = this.plugin.fileViewMemory.get(file.path);
 			this.positionFile = file;
@@ -2782,9 +2783,8 @@ export class DotfileView extends TextFileView {
 		this.filePath = file.path;
 		this.plugin.updateLeafHeaderActions(this.leaf, this);
 		await super.onLoadFile(file);
-		if (this.headerFileNameEl) {
-			this.headerFileNameEl.setText(file.name);
-		}
+		if (file !== this.file) return;
+		this.headerFileNameEl?.setText(this.getDisplayText());
 		this.applyLanguage();
 		this.updateStatus();
 		this.updateDirtyUI();
@@ -3282,7 +3282,7 @@ export class DotfileView extends TextFileView {
 		this.headerFileNameEl = leftEl.createSpan({
 			cls: "hidden-files-editor-title",
 		});
-		this.headerFileNameEl.setText(this.file?.name ?? "Editor");
+		this.headerFileNameEl.setText(this.getDisplayText());
 
 		this.dirtyDotEl = leftEl.createSpan({
 			cls: "hidden-files-editor-dirty-dot",
@@ -3950,16 +3950,18 @@ export class DotfileView extends TextFileView {
 		// Line/col and character count is displayed natively in Obsidian's status bar
 	}
 
-	override async onRename(file: TFile): Promise<void> {
+	override async onRename(renamed: TAbstractFile): Promise<void> {
+		// The base view receives vault-wide rename events, including folders.
+		const file = this.file;
+		if (!file || file !== renamed) return;
 		this.filePath = file.path;
 		try {
 			await super.onRename(file);
 		} catch {
 			// Base onRename might not be implemented
 		}
-		if (this.headerFileNameEl) {
-			this.headerFileNameEl.setText(file.name);
-		}
+		if (file !== this.file) return;
+		this.headerFileNameEl?.setText(this.getDisplayText());
 		this.applyLanguage();
 		this.updateStatus();
 		this.updateDirtyUI();

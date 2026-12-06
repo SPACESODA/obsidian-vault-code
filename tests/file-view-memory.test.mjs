@@ -34,9 +34,13 @@ const {default:ts}=await import('typescript');
 const source=readFileSync('src/main.ts','utf8');
 const ast=ts.createSourceFile('src/main.ts',source,ts.ScriptTarget.Latest,true);
 const view=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='DotfileView');
-const methods=['updateViewModeUI','restoreFileScroll','applyPendingMatch','cancelScrollRestore','rememberFileView','capturePreviewScroll','updateGitStatus'].map(name=>view.members.find(n=>ts.isMethodDeclaration(n)&&n.name.getText(ast)===name).getText(ast));
-const output=ts.transpileModule(`class Subject {${methods.join('\n')}}`,{compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText;
-const Subject=new Function('t',`${output};return Subject;`)(key=>key);
+const methods=['updateViewModeUI','restoreFileScroll','applyPendingMatch','cancelScrollRestore','rememberFileView','capturePreviewScroll','updateGitStatus','getDisplayText','onRename','onLoadFile'].map(name=>view.members.find(n=>ts.isMethodDeclaration(n)&&n.name.getText(ast)===name).getText(ast));
+const output=ts.transpileModule(`class Subject extends Base {${methods.join('\n')}}`,{compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText;
+class Base {
+ async onRename(file) { await this.baseRename?.(file); }
+ async onLoadFile(file) { await this.baseLoad?.(file); }
+}
+const Subject=new Function('t','Base',`${output};return Subject;`)(key=>key,Base);
 test('ordinary code files restore both scroll axes through the actual mode update, without edits',()=>{
  for(const extension of ['js','css','txt','md','py','']){
   const subject=new Subject();const file={path:'test.'+extension,extension};let frame;
@@ -70,4 +74,50 @@ test('closing a file while its Git status is loading cannot access a cleared fil
   gitService:{isGitRepo:()=>new Promise(resolve=>{finish=resolve;}),getFileDiffStats:()=>{queried++;}},
  }});
  const pending=subject.updateGitStatus();subject.file=null;finish(true);await pending;assert.equal(queried,0);
+});
+
+function editorWithHeader(file) {
+ const subject = new Subject();
+ const header = { text: file.name, setText(text) { this.text = text; } };
+ Object.assign(subject, {
+  file, filePath: file.path, positionFile: file, headerFileNameEl: header,
+  plugin: { updateLeafHeaderActions() {} },
+  applyLanguage() {}, updateStatus() {}, updateDirtyUI() {}, updateViewModeUI() {}, updateGitStatus() {},
+ });
+ return { subject, header };
+}
+
+test('the editor header ignores vault-wide renames unless they apply to the open file', async () => {
+ const file = { name: 'Roadmap.mmd', path: 'Projects/Roadmap.mmd' };
+ const { subject, header } = editorWithHeader(file);
+ for (const renamed of [
+  { name: 'Keep updated.md', path: 'Projects/Keep updated.md' },
+  { name: 'Projects', path: 'Projects' },
+ ]) {
+  await subject.onRename(renamed);
+  assert.equal(header.text, 'Roadmap.mmd');
+  assert.equal(subject.filePath, file.path);
+ }
+ Object.assign(file, { name: 'Directions.mmd', path: 'Projects/Directions.mmd' });
+ await subject.onRename(file);
+ assert.equal(header.text, subject.getDisplayText());
+ assert.equal(header.text, 'Directions.mmd');
+ assert.equal(subject.filePath, file.path);
+});
+
+test('a stale load or rename cannot replace the filename after the editor switches files', async () => {
+ const previous = { name: 'Previous.md', path: 'Previous.md' };
+ const current = { name: 'Current.mmd', path: 'Current.mmd' };
+ for (const [method, hook] of [['onLoadFile', 'baseLoad'], ['onRename', 'baseRename']]) {
+  const { subject, header } = editorWithHeader(previous);
+  let finish;
+  subject[hook] = file => file === previous ? new Promise(resolve => { finish = resolve; }) : undefined;
+  const pending = subject[method](previous);
+  subject.file = current;
+  await subject.onRename(current);
+  finish();
+  await pending;
+  assert.equal(header.text, 'Current.mmd', method);
+  assert.equal(subject.filePath, current.path, method);
+ }
 });
