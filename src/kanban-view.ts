@@ -202,12 +202,17 @@ export class KanbanView extends ItemView {
 		this.registerEvent(this.app.metadataCache.on("changed", file => {
 			if (this.cardElements.has(file) && (this.query || this.tagFilter.size)) this.applySearch();
 		}));
-		this.register(this.icons.watchKanban((paths, refreshExcerpts = true) => {
-			if (paths) this.updateTitleIcons(paths);
+		this.register(this.icons.watchKanban((paths, refreshExcerpts = true, artworkReady) => {
+			if (paths || artworkReady) this.updateTitleIcons(paths);
 			if (!refreshExcerpts) return;
 			for (const file of this.cardElements.keys()) {
 				const preview = this.inlineFields.get(file)?.excerpt;
 				if (!preview) continue;
+				if (artworkReady) {
+					const lists = preview.parentElement?.querySelector<HTMLElement>(":scope > .vault-code-kanban-lists");
+					if (this.excerpts.has(preview)) this.icons.renderKanban(lists ?? preview, file.path);
+					continue;
+				}
 				if (paths) {
 					const lists = preview.parentElement?.querySelector<HTMLElement>(":scope > .vault-code-kanban-lists");
 					if (lists) this.icons.refreshKanbanLinks(lists, file.path, paths);
@@ -216,7 +221,7 @@ export class KanbanView extends ItemView {
 				this.excerpts.delete(preview);
 				this.dirtyExcerpts.add(file);
 			}
-			if (!paths) {
+			if (!paths && !artworkReady) {
 				this.titleKeys = new WeakMap();
 				this.scheduleRefresh();
 			}

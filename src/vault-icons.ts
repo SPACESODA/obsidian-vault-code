@@ -1,4 +1,4 @@
-import { ButtonComponent, Component, FileView, MarkdownRenderChild, MarkdownView, Modal, Notice, Platform, Scope, Setting, SuggestModal, TFile, editorInfoField, getIconIds, parseLinktext, setIcon, type App, type Menu, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { ButtonComponent, Component, FileView, MarkdownRenderChild, MarkdownView, Modal, Notice, Platform, Scope, Setting, SuggestModal, TFile, editorInfoField, getIconIds, normalizePath, parseLinktext, requestUrl, setIcon, type App, type Menu, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { createCustomMenu } from "./custom-menu";
 import { VIEW_TYPE_DOTFILE } from "./editor-extensions";
@@ -10,7 +10,24 @@ import { DEFAULT_ICON_PREFERENCES, ICON_SHORTCODE_DELIMITER, hasIconAssignment, 
 import { refreshVaultIcons, vaultIconsEditor } from "./vault-icons-editor";
 import type { VaultIconStore } from "./vault-icon-store";
 import { VaultIconSuggest } from "./vault-icon-suggest";
-import { appendIconTags, availablePackIcons, iconFamily, iconFamilyLabel, iconName, packIconSvg, scopeKubaiMasks, type IconFamily } from "./icon-packs";
+import { appendIconTags, availablePackIcons, iconFamily, iconFamilyLabel, iconName, scopeKubaiMasks, type IconFamily, type IconPackArtwork } from "./icon-packs";
+import { ICON_ARTWORK_FILENAME } from "./icon-pack-data";
+import { IconArtworkCache } from "./icon-artwork-cache";
+
+/** Long enough for the 2 MB artwork on a slow connection, short enough to move on to the next source. */
+const ARTWORK_DOWNLOAD_TIMEOUT = 90_000;
+
+/** requestUrl can't be cancelled, so a request that hangs is abandoned after the timeout and the next source is tried. */
+async function downloadArtwork(url: string): Promise<ArrayBuffer | undefined> {
+	let timer: number | undefined;
+	const timeout = new Promise<undefined>(resolve => { timer = window.setTimeout(() => resolve(undefined), ARTWORK_DOWNLOAD_TIMEOUT); });
+	try {
+		const response = await Promise.race([requestUrl({ url, throw: false }), timeout]);
+		return response?.status === 200 ? response.arrayBuffer : undefined;
+	} finally {
+		window.clearTimeout(timer);
+	}
+}
 
 const nativeEmoji = new Map([
 	["📁", "folder"], ["📝", "memo"], ["⭐", "star"], ["📌", "pushpin"],
@@ -41,7 +58,7 @@ class IconPicker extends SuggestModal<string> {
 	private navigatingGrid = false;
 	private family: IconFamily | "all" = "all";
 	private familyMenu?: Menu;
-	private readonly browse: PickerIcon[];
+	private browse: PickerIcon[] = [];
 	constructor(app: App, private svgIcons: ReadonlyMap<string, PickerIcon>, recent: string[], private resolve: (name: string) => string | undefined,
 		private shortcode: (name: string) => string | undefined,
 		private draw: (element: HTMLElement, icon: VaultIcon) => void, private choose: (icon: VaultIcon) => void,
@@ -50,9 +67,7 @@ class IconPicker extends SuggestModal<string> {
 		this.limit = this.modalEl.doc.body.hasClass("is-phone") ? 48 : 60;
 		this.modalEl.addClass("vault-code-icon-picker");
 		this.setPlaceholder(t("iconsSearch"));
-		const recentChoices = recent.filter(id => svgIcons.has(id) || iconFamily(id) === "emoji");
-		const ordered = new Set([...recentChoices, ...featuredIcons.filter(id => svgIcons.has(id)), ...nativeEmoji.keys(), ...svgIcons.keys()]);
-		this.browse = Array.from(ordered, id => svgIcons.get(id) ?? { id, family: "emoji" });
+		this.updateCatalog(svgIcons, recent);
 		this.scope = new Scope(this.scope);
 		this.addFamilyFilter();
 		this.color = current?.color ?? "";
@@ -67,8 +82,16 @@ class IconPicker extends SuggestModal<string> {
 		}
 	}
 
+	updateCatalog(icons: ReadonlyMap<string, PickerIcon>, recent: string[]): void {
+		this.svgIcons = icons;
+		const recentChoices = recent.filter(id => icons.has(id) || iconFamily(id) === "emoji");
+		const ordered = new Set([...recentChoices, ...featuredIcons.filter(id => icons.has(id)), ...nativeEmoji.keys(), ...icons.keys()]);
+		this.browse = Array.from(ordered, id => icons.get(id) ?? { id, family: "emoji" });
+		if (this.modalEl.isConnected) this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+	}
+
 	private addFamilyFilter(): void {
-		const families = { all: t("iconsAllSets"), lucide: "Lucide", phosphor: "Phosphor", hugeicons: "Hugeicons", kubai: "Kubai", emoji: t("iconsEmoji") };
+		const families = { all: t("iconsAllSets"), lucide: "Lucide", phosphor: "Phosphor", hugeicons: "Hugeicons", kubai: "Kubai", octicons: "Octicons", emoji: t("iconsEmoji") };
 		const button = this.modalEl.createEl("button", {
 			cls: "vault-code-icon-picker-filter",
 			attr: { type: "button", "aria-haspopup": "menu", "aria-expanded": "false" },
@@ -101,7 +124,9 @@ class IconPicker extends SuggestModal<string> {
 				return;
 			}
 			const menu = createCustomMenu();
+			const available = new Set(Array.from(this.svgIcons.values(), icon => icon.family));
 			for (const family of Object.keys(families) as (keyof typeof families)[]) {
+				if (family !== "all" && family !== "emoji" && !available.has(family)) continue;
 				menu.addItem(item => item.setTitle(families[family]).setChecked(this.family === family).onClick(() => {
 					this.family = family;
 					updateLabel();
@@ -157,7 +182,8 @@ class IconPicker extends SuggestModal<string> {
 	private addColorSetting(): void {
 		const footer = this.modalEl.createDiv({ cls: "vault-code-icon-picker-color" });
 		footer.createSpan({ text: t("iconsColor") });
-		const picker = footer.createEl("input", { attr: { type: "color", "aria-label": t("iconsColor") } });
+		const swatch = footer.createDiv({ cls: "vault-code-icon-color-swatch" });
+		const picker = swatch.createEl("input", { attr: { type: "color", "aria-label": t("iconsColor") } });
 		if (this.color) {
 			const rgb = this.color.length <= 5 ? this.color.slice(1, 4).replace(/./g, "$&$&") : this.color.slice(1, 7);
 			picker.value = "#" + rgb;
@@ -165,7 +191,7 @@ class IconPicker extends SuggestModal<string> {
 		const automatic = new ButtonComponent(footer).setButtonText(t("iconsAutomatic"));
 		const refresh = () => {
 			automatic.buttonEl.setAttribute("aria-pressed", String(!this.color));
-			picker.toggleClass("is-automatic", !this.color);
+			swatch.toggleClass("is-automatic", !this.color);
 			this.modalEl.setCssProps({ "--vault-code-picker-icon-color": this.color || "inherit" });
 		};
 		picker.oninput = () => { this.color = picker.value; refresh(); };
@@ -244,7 +270,7 @@ export class VaultIcons extends Component {
 	private pickerCatalog?: readonly string[];
 	private pickerIcons?: ReadonlyMap<string, PickerIcon>;
 	private readonly packGlyphs = new Map<string, Element>();
-	private readonly listeners = new Set<(paths?: ReadonlySet<string>, refreshExcerpts?: boolean) => void>();
+	private readonly listeners = new Set<(paths?: ReadonlySet<string>, refreshExcerpts?: boolean, artworkReady?: boolean) => void>();
 	private readonly rendered = new Map<HTMLElement, string>();
 	private readonly observers = new Map<HTMLElement, MutationObserver>();
 	private readonly tabSlots = new Set<HTMLElement>();
@@ -258,6 +284,8 @@ export class VaultIcons extends Component {
 	private importModal?: Modal;
 	private picker?: IconPicker;
 	private noteSuggestions?: VaultIconSuggest;
+	private artwork?: IconPackArtwork;
+	private artworkCache?: IconArtworkCache;
 
 	constructor(private plugin: Plugin, private settings: VaultIconSettings, private store: VaultIconStore, private save: () => Promise<void>) { super(); }
 
@@ -277,7 +305,10 @@ export class VaultIcons extends Component {
 		this.plugin.registerEditorExtension(vaultIconsEditor({
 			active: () => this.active(),
 			legacyDelimiters: () => this.settings.legacyDelimiters,
-			resolve: name => this.catalog.resolve(name),
+			resolve: name => {
+				const id = this.catalog.resolve(name);
+				return id && this.canDraw(id) ? id : undefined;
+			},
 			links: path => this.app.metadataCache.getCache(path)?.links ?? [],
 			linkIcon: (link, source) => this.linkIcon(link, source),
 			draw: (element, icon) => this.draw(element, icon),
@@ -328,11 +359,35 @@ export class VaultIcons extends Component {
 		this.registerEvent(this.app.metadataCache.on("changed", file => queueMicrotask(() => {
 			if (!this.stopped) this.refreshEditors(file.path);
 		})));
-		this.app.workspace.onLayoutReady(() => this.scheduleChromeRefresh());
+		const { id, dir, version } = this.plugin.manifest;
+		const pluginFolder = dir ?? this.app.vault.configDir + "/plugins/" + id;
+		const cache = new IconArtworkCache(this.app.vault.adapter, normalizePath(pluginFolder + "/" + ICON_ARTWORK_FILENAME),
+			[
+				// The release asset first, then the same file from the version's git tag on jsDelivr,
+				// for networks that block GitHub downloads.
+				() => downloadArtwork("https://github.com/SPACESODA/obsidian-vault-code/releases/download/" + encodeURIComponent(version) + "/" + ICON_ARTWORK_FILENAME),
+				() => downloadArtwork("https://cdn.jsdelivr.net/gh/SPACESODA/obsidian-vault-code@" + encodeURIComponent(version) + "/assets/" + ICON_ARTWORK_FILENAME),
+			],
+			artwork => {
+				this.artwork = artwork;
+				this.pickerCatalog = undefined;
+				this.pickerIcons = undefined;
+				this.picker?.updateCatalog(this.pickerIconMap(), this.settings.recent);
+				this.refreshContent(undefined, true);
+				this.scheduleChromeRefresh();
+			});
+		this.artworkCache = cache;
+		this.registerDomEvent(window, "online", () => cache.start());
+		this.app.workspace.onLayoutReady(() => {
+			this.scheduleChromeRefresh();
+			cache.start();
+		});
 	}
 
 	onunload(): void {
 		this.stopped = true;
+		this.artworkCache?.stop();
+		this.artwork = undefined;
 		this.picker?.close();
 		this.importModal?.close();
 		this.clearChrome();
@@ -350,20 +405,30 @@ export class VaultIcons extends Component {
 		return hasIconAssignment(this.settings.assignments, path) ? this.settings.assignments[path] : undefined;
 	}
 
+	private canDraw(id: string): boolean {
+		const family = iconFamily(id);
+		return family === "lucide" || family === "emoji" || !!this.artwork;
+	}
+
+	private visibleAssignment(path: string): VaultIcon | undefined {
+		const icon = this.assignment(path);
+		return icon && this.canDraw(icon.name) ? icon : undefined;
+	}
+
 	pathIcon(path: string, folder: boolean): VaultIcon | undefined {
-		return this.active() ? this.assignment(path) : pathIcon(this.app, path, folder);
+		return this.active() ? this.visibleAssignment(path) : pathIcon(this.app, path, folder);
 	}
 
 	prependKanbanIcon(parent: HTMLElement, icon: VaultIcon): boolean {
 		if (!this.active()) return prependPathIcon(this.app, parent, icon);
-		if (!this.catalog.resolve(icon.name)) return false;
+		if (!this.catalog.resolve(icon.name) || !this.canDraw(icon.name)) return false;
 		const slot = parent.createSpan({ cls: "vault-code-kanban-icon", attr: { "aria-hidden": "true" } });
 		this.draw(slot, icon);
 		parent.prepend(slot);
 		return true;
 	}
 
-	watchKanban(changed: (paths?: ReadonlySet<string>, refreshExcerpts?: boolean) => void): () => void {
+	watchKanban(changed: (paths?: ReadonlySet<string>, refreshExcerpts?: boolean, artworkReady?: boolean) => void): () => void {
 		this.listeners.add(changed);
 		const stopLoaded = onIconizeLoaded(this.app, () => changed());
 		const stopExplorer = observeIconizeExplorer(this.app, paths => changed(paths, false));
@@ -417,13 +482,7 @@ export class VaultIcons extends Component {
 	private pick(choose: (icon: VaultIcon) => void, current?: VaultIcon, changeColor?: (color: string) => void): void {
 		if (!this.active()) return;
 		this.picker?.close();
-		this.pickerIcons ??= new Map(this.pickerIds().map(id => [id, {
-			id,
-			family: iconFamily(id),
-			name: iconName(id),
-			setName: iconFamilyLabel(id).toLowerCase(),
-		}]));
-		const picker = new IconPicker(this.app, this.pickerIcons, this.settings.recent.filter(name => !!this.catalog.resolve(name)),
+		const picker = new IconPicker(this.app, this.pickerIconMap(), this.settings.recent.filter(name => !!this.catalog.resolve(name)),
 			name => this.catalog.resolve(name), name => this.catalog.shortcode(name), (element, icon) => this.draw(element, icon), icon => {
 				if (!this.active()) return;
 				this.settings.recent = rememberIcon(this.settings.recent, icon.name);
@@ -439,7 +498,16 @@ export class VaultIcons extends Component {
 	}
 
 	private pickerIds(): readonly string[] {
-		return this.pickerCatalog ??= [...this.ids, ...availablePackIcons()];
+		return this.pickerCatalog ??= this.artwork ? [...this.ids, ...availablePackIcons()] : this.ids;
+	}
+
+	private pickerIconMap(): ReadonlyMap<string, PickerIcon> {
+		return this.pickerIcons ??= new Map(this.pickerIds().map(id => [id, {
+			id,
+			family: iconFamily(id),
+			name: iconName(id),
+			setName: iconFamilyLabel(id).toLowerCase(),
+		}]));
 	}
 
 	private moveAssignments(path: string, includeDescendants: boolean, destination?: string, refreshPaths?: ReadonlySet<string>): void {
@@ -513,7 +581,7 @@ export class VaultIcons extends Component {
 		else {
 			let graphics = this.packGlyphs.get(icon.name);
 			if (!graphics) {
-				const svg = packIconSvg(icon.name);
+				const svg = this.artwork?.svg(icon.name);
 				if (svg) {
 					const parsed = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
 					if (parsed.localName === "svg") graphics = parsed;
@@ -529,16 +597,16 @@ export class VaultIcons extends Component {
 				const glyph = element.doc.importNode(graphics, true);
 				if (graphics.getAttribute("data-vault-code-icon-family") === "kubai") scopeKubaiMasks(glyph);
 				element.appendChild(glyph);
-			} else if (this.catalog.resolve(icon.name)) {
+			} else if (iconFamily(icon.name) === "emoji" && this.catalog.resolve(icon.name)) {
 				element.createSpan({ cls: "vault-code-icon-emoji", text: icon.name });
-			} else element.setText(icon.name);
+			} else setIcon(element, "file-question");
 		}
 		if (icon.color) element.setCssProps({ color: icon.color });
 	}
 
 	private linkIcon(link: string, source: string): VaultIcon | undefined {
 		const file = this.linkFile(link, source);
-		return file ? this.assignment(file.path) : undefined;
+		return file ? this.visibleAssignment(file.path) : undefined;
 	}
 
 	private linkFile(link: string, source: string): TFile | undefined {
@@ -553,7 +621,7 @@ export class VaultIcons extends Component {
 			if (paths && (!file || !paths.has(file.path))) continue;
 			const existing = anchor.querySelector(":scope > [data-vault-code-link-icon]");
 			if (existing && !paths) continue;
-			const icon = file && this.assignment(file.path);
+			const icon = file && this.visibleAssignment(file.path);
 			existing?.remove();
 			if (!icon) continue;
 			const span = anchor.createSpan({ cls: "vault-code-note-icon vault-code-link-icon", attr: { "aria-hidden": "true", "data-vault-code-link-icon": "" } });
@@ -573,7 +641,7 @@ export class VaultIcons extends Component {
 		for (const text of texts) {
 			for (const match of noteIconShortcodes(text.data, this.settings.legacyDelimiters).reverse()) {
 				const name = this.catalog.resolve(match.name);
-				if (!name) continue;
+				if (!name || !this.canDraw(name)) continue;
 				const rest = text.splitText(match.index);
 				const literal = rest.data.slice(0, match.length);
 				rest.data = rest.data.slice(match.length);
@@ -606,11 +674,12 @@ export class VaultIcons extends Component {
 		}
 	}
 
-	private refreshContent(paths?: ReadonlySet<string>): void {
-		for (const listener of this.listeners) listener(paths);
+	private refreshContent(paths?: ReadonlySet<string>, artworkReady = false): void {
+		for (const listener of this.listeners) listener(paths, true, artworkReady);
 		const active = this.active();
 		for (const [root, path] of this.rendered) {
-			if (paths && active) this.renderLinks(root, path, paths);
+			if (artworkReady && active) this.render(root, path);
+			else if (paths && active) this.renderLinks(root, path, paths);
 			else if (!paths) {
 				this.clearRendered(root);
 				if (active) this.render(root, path);
@@ -666,7 +735,7 @@ export class VaultIcons extends Component {
 					const root = leaf.view.containerEl;
 					containers.add(root);
 					for (const row of root.querySelectorAll<HTMLElement>(".nav-file-title[data-path], .nav-folder-title[data-path]")) {
-						const icon = this.assignment(row.dataset.path ?? "");
+						const icon = this.visibleAssignment(row.dataset.path ?? "");
 						const label = row.querySelector<HTMLElement>(".nav-file-title-content, .nav-folder-title-content");
 						if (icon && label) {
 							decorated.add(label);
@@ -680,7 +749,7 @@ export class VaultIcons extends Component {
 				const file = this.tabFile(leaf);
 				if (!file) return;
 				const isBoard = view.getViewType() === KANBAN_VIEW;
-				const icon = this.assignment(file.path);
+				const icon = this.visibleAssignment(file.path);
 				const header = (leaf as typeof leaf & { tabHeaderEl?: HTMLElement }).tabHeaderEl;
 				const slot = header?.querySelector<HTMLElement>(".workspace-tab-header-inner-icon");
 				if (slot) {
@@ -765,7 +834,22 @@ export class VaultIcons extends Component {
 		}
 		if (options?.inside) anchor.appendChild(element);
 		else anchor.before(element);
+		let titleObserver: MutationObserver | undefined;
+		if (options?.followTitleDirection) {
+			const syncTitle = () => {
+				element.dir = anchor.matches(":dir(rtl)") ? "rtl" : "ltr";
+				element.toggleClass("is-title-hidden", anchor.hidden || anchor.style.display === "none");
+			};
+			const win = anchor.win as Window & { MutationObserver: typeof MutationObserver };
+			titleObserver = new win.MutationObserver(syncTitle);
+			titleObserver.observe(anchor, {
+				attributes: true, attributeFilter: ["dir", "style", "hidden"],
+				characterData: true, childList: true, subtree: true,
+			});
+			syncTitle();
+		}
 		this.chromeIcons.set(anchor, { key, element, remove: () => {
+			titleObserver?.disconnect();
 			element.remove();
 			if (addedDirection && anchor.dir === "auto") anchor.removeAttribute("dir");
 		} });

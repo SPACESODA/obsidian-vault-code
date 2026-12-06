@@ -22,6 +22,9 @@ jobs:
 
       - run: npm ci --legacy-peer-deps
       - run: npm run check
+      - name: Check Sync Standard file sizes
+        run: |
+          node --input-type=module -e 'import {statSync} from "node:fs"; for (const file of ["main.js", "styles.css", "assets/vault-code-icon-artwork.bin"]) { const {size} = statSync(file); console.log(file, size); if (size > 5_000_000) process.exitCode = 1; }'
 
       - name: Attest Build Provenance
         uses: actions/attest-build-provenance@v2
@@ -29,6 +32,7 @@ jobs:
           subject-path: |
             main.js
             styles.css
+            assets/vault-code-icon-artwork.bin
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -37,3 +41,4 @@ jobs:
             main.js
             manifest.json
             styles.css
+            assets/vault-code-icon-artwork.bin

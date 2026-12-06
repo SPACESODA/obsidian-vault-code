@@ -1,9 +1,9 @@
 import { gunzipSync, strFromU8 } from "fflate";
-import { HUGEICONS_DATA, ICON_PACK_CHUNK_SIZE, KUBAI_DATA, KUBAI_VARIANT_DATA, PHOSPHOR_FILL_DATA, PHOSPHOR_REGULAR_DATA } from "./icon-pack-data";
+import { HUGEICONS_DATA, ICON_ARTWORK_SHA256, ICON_ARTWORK_SIZE, ICON_PACK_CHUNK_SIZE, KUBAI_DATA, KUBAI_VARIANT_DATA, OCTICONS_DATA, PHOSPHOR_FILL_DATA, PHOSPHOR_REGULAR_DATA } from "./icon-pack-data";
 
-export type IconFamily = "lucide" | "phosphor" | "hugeicons" | "kubai" | "emoji";
+export type IconFamily = "lucide" | "phosphor" | "hugeicons" | "kubai" | "octicons" | "emoji";
 
-type PackData = readonly [string, readonly string[]];
+type PackData = readonly [string, readonly number[]];
 
 interface Pack {
 	family: Exclude<IconFamily, "lucide" | "emoji">;
@@ -21,6 +21,7 @@ const otherPacks: readonly Pack[] = [
 	{ family: "phosphor", prefix: "phosphor-regular-", code: "Ph", label: "Phosphor Regular", data: PHOSPHOR_REGULAR_DATA, viewBox: 256, shapeAttributes: 'fill="currentColor"' },
 	{ family: "phosphor", prefix: "phosphor-fill-", code: "PhFill", label: "Phosphor Fill", variant: "Fill", data: PHOSPHOR_FILL_DATA, viewBox: 256, shapeAttributes: 'fill="currentColor"' },
 	{ family: "hugeicons", prefix: "hugeicons-", code: "Hu", label: "Hugeicons", data: HUGEICONS_DATA, viewBox: 24, shapeAttributes: 'fill="none"' },
+	{ family: "octicons", prefix: "octicons-", code: "Oc", label: "Octicons", data: OCTICONS_DATA, viewBox: 16, shapeAttributes: 'fill="currentColor"' },
 ];
 const kubaiOutline: Pack = { family: "kubai", prefix: "kubai-", code: "Ku", label: "Kubai Outline", data: KUBAI_DATA, viewBox: 24, shapeAttributes: 'fill="none"' };
 const kubaiVariants: readonly Pack[] = [
@@ -34,7 +35,6 @@ const kubaiBrowseOrder = [kubaiOutline, ...kubaiVariants];
 const MAX_CACHED_CHUNKS = 10;
 const indexes = new Map<PackData, Map<string, number>>();
 const shortcodes = new Map<Pack, Map<string, string>>();
-const chunks = new Map<string, string[]>();
 
 function packFor(id: string): Pack | undefined {
 	return packs.find(pack => id.startsWith(pack.prefix));
@@ -68,7 +68,7 @@ export function iconFamilyLabel(id: string): string {
 	return id.startsWith("lucide-") ? "Lucide" : packFor(id)?.label ?? "Emoji";
 }
 
-const iconFamilyTags = { lucide: "Li", phosphor: "Ph", hugeicons: "Hu", kubai: "Ku" };
+const iconFamilyTags = { lucide: "Li", phosphor: "Ph", hugeicons: "Hu", kubai: "Ku", octicons: "Oc" };
 
 export function appendIconTags(element: HTMLElement, id: string, emojiLabel = "Emoji", tooltip?: string): void {
 	const family = iconFamily(id);
@@ -108,30 +108,42 @@ export function resolvePackIcon(value: string): string | undefined {
 	return undefined;
 }
 
-export function packIconSvg(id: string): string | undefined {
-	const pack = packFor(id);
-	if (!pack) return;
-	const index = indexFor(pack).get(id.slice(pack.prefix.length));
-	if (index === undefined) return;
-	const block = Math.floor(index / ICON_PACK_CHUNK_SIZE);
-	const key = (pack.variantIndex === undefined ? pack.prefix : "kubai-variants-") + block;
-	let chunk = chunks.get(key);
-	if (chunk) chunks.delete(key);
-	else {
-		const encoded = pack.data[1][block];
-		if (!encoded) return;
-		const bytes = Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0));
-		chunk = JSON.parse(strFromU8(gunzipSync(bytes))) as string[];
-		if (chunks.size >= MAX_CACHED_CHUNKS) {
-			const [oldest] = chunks.keys();
-			if (oldest !== undefined) chunks.delete(oldest);
-		}
+export class IconPackArtwork {
+	private readonly chunks = new Map<number, string[]>();
+
+	private constructor(private readonly bytes: Uint8Array) {}
+
+	static async verify(bytes: ArrayBuffer): Promise<IconPackArtwork | undefined> {
+		if (bytes.byteLength !== ICON_ARTWORK_SIZE) return;
+		const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+		const hex = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+		return hex === ICON_ARTWORK_SHA256 ? new IconPackArtwork(new Uint8Array(bytes)) : undefined;
 	}
-	chunks.set(key, chunk);
-	const slot = index % ICON_PACK_CHUNK_SIZE;
-	const shapes = chunk[pack.variantIndex === undefined ? slot : slot * kubaiVariants.length + pack.variantIndex];
-	return shapes && '<svg xmlns="http://www.w3.org/2000/svg" class="svg-icon" viewBox="0 0 ' + pack.viewBox + ' ' + pack.viewBox
-		+ '" aria-hidden="true" data-vault-code-icon-family="' + pack.family + '" ' + pack.shapeAttributes + '>' + shapes + '</svg>';
+
+	svg(id: string): string | undefined {
+		const pack = packFor(id);
+		if (!pack) return;
+		const index = indexFor(pack).get(id.slice(pack.prefix.length));
+		if (index === undefined) return;
+		const block = Math.floor(index / ICON_PACK_CHUNK_SIZE);
+		const start = pack.data[1][block];
+		const end = pack.data[1][block + 1];
+		if (start === undefined || end === undefined) return;
+		let chunk = this.chunks.get(start);
+		if (chunk) this.chunks.delete(start);
+		else {
+			chunk = JSON.parse(strFromU8(gunzipSync(this.bytes.subarray(start, end)))) as string[];
+			if (this.chunks.size >= MAX_CACHED_CHUNKS) {
+				const [oldest] = this.chunks.keys();
+				if (oldest !== undefined) this.chunks.delete(oldest);
+			}
+		}
+		this.chunks.set(start, chunk);
+		const slot = index % ICON_PACK_CHUNK_SIZE;
+		const shapes = chunk[pack.variantIndex === undefined ? slot : slot * kubaiVariants.length + pack.variantIndex];
+		return shapes && '<svg xmlns="http://www.w3.org/2000/svg" class="svg-icon" viewBox="0 0 ' + pack.viewBox + ' ' + pack.viewBox
+			+ '" aria-hidden="true" data-vault-code-icon-family="' + pack.family + '" ' + pack.shapeAttributes + '>' + shapes + '</svg>';
+	}
 }
 
 export function scopeKubaiMasks(svg: Element): void {

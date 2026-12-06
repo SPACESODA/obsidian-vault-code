@@ -23,6 +23,8 @@ npm-debug.log
 /data.json
 /icons.json
 /icons.json.*.tmp
+/vault-code-icon-artwork.bin
+/vault-code-icon-artwork.bin.*.tmp
 
 # Folders and Files
 agent-chats/

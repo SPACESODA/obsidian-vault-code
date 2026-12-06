@@ -5,6 +5,7 @@ import { ICON_SHORTCODE_DELIMITER, descriptionIconQuery, iconSuggestionQuery, na
 import { iconSyntaxBlocked } from "./vault-icons-editor";
 import { appendIconTags, iconName } from "./icon-packs";
 import { t } from "./i18n";
+import { nameWithoutTooltip } from "./dom-label";
 
 function insertion(choice: IconSuggestion): string {
 	return choice.shortcode ? ICON_SHORTCODE_DELIMITER + choice.shortcode + ICON_SHORTCODE_DELIMITER : choice.icon;
@@ -86,8 +87,9 @@ export class VaultIconSuggest extends EditorSuggest<IconSuggestion> {
 		const events = new AbortController();
 		const list = createDiv({
 			cls: "suggestion-container vault-code-description-icon-suggestions",
-			attr: { id: "vault-code-icon-options-" + crypto.randomUUID(), role: "listbox", "aria-label": t("iconsSearch") },
+			attr: { id: "vault-code-icon-options-" + crypto.randomUUID(), role: "listbox" },
 		});
+		const label = nameWithoutTooltip(list, list, t("iconsSearch"));
 
 		let current: ReturnType<typeof descriptionIconQuery>;
 		let choices: IconSuggestion[] = [];
@@ -158,6 +160,7 @@ export class VaultIconSuggest extends EditorSuggest<IconSuggestion> {
 				this.renderSuggestion(choice, option);
 				option.onclick = () => choose(choice);
 			}
+			list.appendChild(label);
 			if (!list.isConnected) doc.body.appendChild(list);
 			input.setAttribute("aria-controls", list.id);
 			position();

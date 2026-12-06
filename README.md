@@ -153,7 +153,7 @@ To test pre-release builds or update directly from GitHub:
 
 ---
 
-## Privacy & Network Disclosure
+## Privacy and device access
 
 Vault Code sends no analytics or telemetry. Network activity depends on what you use:
 
@@ -161,9 +161,24 @@ Vault Code sends no analytics or telemetry. Network activity depends on what you
 * **CLI installation & updates**: Contact the agent's installer or package registry.
 * **Live preview**: HTML can run JavaScript and load remote resources. Remote CSS, fonts, images, or scripts may make network requests.
 * **External links**: Settings links open in your default browser. Website shortcuts load the destination in Web Viewer or your browser.
+* **Icon artwork**: When Vault Code starts, it downloads the Phosphor, Hugeicons Free, Kubai, and Octicons artwork in the background if a verified copy is missing: from its GitHub release, or from the same release on jsDelivr if GitHub can't be reached. The request identifies the release and artwork file, and the download is checked against a checksum built into the plugin. Once cached, the packs work offline. Built-in icons and emoji are available immediately.
+
+On desktop, Git review runs the local Git executable. Ask AI uses local processes for CLI agent discovery, setup, and chat. Vault Code uses filesystem access to manage linked external folders and to locate and run those agents.
+
+Vault-wide search, Recent files, unlinked media, and AI note search use the vault’s file list. Copy actions write the selected content to your clipboard.
 
 ---
 
 ## License
 
 Brought to you by **[SPACESODA](https://github.com/SPACESODA)** under the [GNU AGPLv3 License](LICENSE).
+
+### Icon credits
+
+* Lucide icons are available through Obsidian’s built-in icon set. [Lucide license](https://lucide.dev/license)
+* Phosphor Icons are distributed under the MIT License. [Phosphor license](https://github.com/phosphor-icons/core/blob/main/LICENSE)
+* Hugeicons’ free icon set is distributed under the MIT License. [Hugeicons Free license](https://hugeicons.com/docs/faqs/license-questions#free-icons-mit-license)
+* Kubai Icons are distributed under the MIT License. [Kubai icon license](https://github.com/kubai087/kubai-icons/blob/master/LICENSE-ICONS)
+* GitHub’s Octicons are distributed under the MIT License. [Octicons license](https://github.com/primer/octicons/blob/main/LICENSE)
+
+The full copyright and license notices are included in `main.js` and the downloaded artwork file.

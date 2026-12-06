@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { load } from 'cheerio';
@@ -6,7 +7,7 @@ import { build } from 'esbuild';
 
 const { outputFiles } = await build({
   stdin: {
-    contents: 'export * from "./src/vault-icons-data"; export * from "./src/icon-packs"; export { VaultIconStore } from "./src/vault-icon-store"; export { VaultIconSuggest } from "./src/vault-icon-suggest";',
+    contents: 'export * from "./src/vault-icons-data"; export * from "./src/icon-packs"; export { IconArtworkCache } from "./src/icon-artwork-cache"; export { VaultIconStore } from "./src/vault-icon-store"; export { VaultIconSuggest } from "./src/vault-icon-suggest";',
     resolveDir: process.cwd(),
     loader: 'ts',
   },
@@ -18,6 +19,136 @@ const obsidian = { EditorSuggest: class { close() { this.context = null; } } };
 new Function('module', 'exports', 'require', outputFiles[0].text)(module, module.exports, id => id === 'obsidian' ? obsidian : require(id));
 const { VaultIconStore, VaultIconSuggest, iconCatalog, iconSuggestionQuery, nativeEmojiSuggestions, rankIconSuggestions, importIconizeData, normalizeVaultIcons, moveIconPaths, noteIconShortcodes, rememberIcon, hasIconAssignment, sameIconAssignments } = module.exports;
 const catalog = iconCatalog(['lucide-sofa', 'lucide-arrow-up-right', 'lucide-braces']);
+const bytes = await readFile(new URL('../assets/vault-code-icon-artwork.bin', import.meta.url));
+const asset = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+const artwork = await module.exports.IconPackArtwork.verify(asset);
+assert.ok(artwork, 'The release artwork must match the digest embedded in the plugin');
+const packIconSvg = id => artwork.svg(id);
+
+test('artwork verification rejects truncated and modified downloads', async () => {
+  const { IconPackArtwork } = module.exports;
+  assert.equal(await IconPackArtwork.verify(asset.slice(0, -1)), undefined);
+  const corrupted = asset.slice(0);
+  new Uint8Array(corrupted)[100] ^= 1;
+  assert.equal(await IconPackArtwork.verify(corrupted), undefined);
+});
+
+test('automatic artwork retries, repairs a corrupt cache and uses it offline afterward', async t => {
+  const { IconArtworkCache } = module.exports;
+  const path = 'vault-code-icon-artwork.bin';
+  const corrupted = asset.slice(0);
+  new Uint8Array(corrupted)[100] ^= 1;
+  const files = new Map([[path, corrupted]]);
+  let retry;
+  globalThis.window = {
+    setTimeout(action, delay) { retry = { action, delay }; return 1; },
+    clearTimeout() { retry = undefined; },
+  };
+  const caches = [];
+  t.after(() => {
+    for (const cache of caches) cache.stop();
+    delete globalThis.window;
+  });
+  const adapter = {
+    async stat(file) { return files.has(file) ? { type: 'file', size: files.get(file).byteLength } : null; },
+    async readBinary(file) { return files.get(file); },
+    async writeBinary(file, value) { files.set(file, value); },
+    async rename(source, destination) {
+      if (files.has(destination)) throw new Error('Already exists');
+      files.set(destination, files.get(source));
+      files.delete(source);
+    },
+    async remove(file) { files.delete(file); },
+  };
+  let requests = 0;
+  const renders = [];
+  const download = async () => ++requests === 1 ? undefined : asset;
+  const cache = new IconArtworkCache(adapter, path, [download], verified => renders.push(verified.svg('octicons-git-pull-request')));
+  caches.push(cache);
+  const until = async predicate => {
+    for (let i = 0; !predicate() && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(predicate());
+  };
+  cache.start();
+  cache.start();
+  await until(() => retry);
+  assert.equal(retry.delay, 30_000);
+  assert.equal(requests, 1);
+  assert.deepEqual(renders, []);
+  retry.action();
+  await until(() => files.get(path) === asset && files.size === 1);
+  assert.equal(requests, 2);
+  assert.equal(renders.length, 1);
+  assert.match(renders[0], /^<svg /);
+  let offlineArtwork;
+  const offline = new IconArtworkCache(adapter, path, [async () => { requests++; }], verified => { offlineArtwork = verified; });
+  caches.push(offline);
+  offline.start();
+  await until(() => offlineArtwork);
+  assert.equal(requests, 2);
+});
+
+test('a failed or corrupt first source falls back to the next source in the same attempt', async t => {
+  const { IconArtworkCache } = module.exports;
+  const path = 'vault-code-icon-artwork.bin';
+  const files = new Map();
+  let retries = 0;
+  globalThis.window = { setTimeout() { retries++; return 1; }, clearTimeout() {} };
+  const adapter = {
+    async stat(file) { return files.has(file) ? { type: 'file', size: files.get(file).byteLength } : null; },
+    async readBinary(file) { return files.get(file); },
+    async writeBinary(file, value) { files.set(file, value); },
+    async rename(source, destination) { files.set(destination, files.get(source)); files.delete(source); },
+    async remove(file) { files.delete(file); },
+  };
+  const corrupted = asset.slice(0);
+  new Uint8Array(corrupted)[100] ^= 1;
+  const calls = [];
+  const sources = [
+    async () => { calls.push('github'); throw new Error('blocked'); },
+    async () => { calls.push('mirror'); return corrupted; },
+    async () => { calls.push('cdn'); return asset; },
+    async () => { calls.push('unused'); return asset; },
+  ];
+  let loaded = false;
+  const cache = new IconArtworkCache(adapter, path, sources, () => { loaded = true; });
+  t.after(() => {
+    cache.stop();
+    delete globalThis.window;
+  });
+  cache.start();
+  for (let i = 0; files.get(path) !== asset && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(loaded);
+  assert.equal(files.get(path), asset);
+  assert.deepEqual(calls, ['github', 'mirror', 'cdn']);
+  assert.equal(retries, 0);
+});
+
+test('leftover temporary files from an interrupted save are removed on start', async t => {
+  const { IconArtworkCache } = module.exports;
+  const folder = '.obsidian/plugins/vault-code';
+  const path = folder + '/vault-code-icon-artwork.bin';
+  const files = new Map([[path, asset], [path + '.1234.tmp', asset.slice(0, 10)], [folder + '/main.js', asset.slice(0, 1)]]);
+  globalThis.window = { setTimeout() { return 1; }, clearTimeout() {} };
+  const adapter = {
+    async list(dir) { return { files: [...files.keys()].filter(file => file.startsWith(dir + '/')), folders: [] }; },
+    async stat(file) { return files.has(file) ? { type: 'file', size: files.get(file).byteLength } : null; },
+    async readBinary(file) { return files.get(file); },
+    async writeBinary(file, value) { files.set(file, value); },
+    async rename() { throw new Error('unused'); },
+    async remove(file) { files.delete(file); },
+  };
+  let loaded = false;
+  const cache = new IconArtworkCache(adapter, path, [async () => assert.fail('cached artwork should be used')], () => { loaded = true; });
+  t.after(() => {
+    cache.stop();
+    delete globalThis.window;
+  });
+  cache.start();
+  for (let i = 0; !loaded && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(loaded);
+  assert.deepEqual([...files.keys()].sort(), [folder + '/main.js', path]);
+});
 
 test('legacy Lucide codes and native emoji resolve without an external icon pack', () => {
   assert.equal(catalog.resolve('LiArrowUpRight'), 'lucide-arrow-up-right');
@@ -93,8 +224,8 @@ test('selecting native emoji replaces the trigger with the glyph in one editor t
   assert.deepEqual(remembered, ['🍎']);
 });
 
-test('bundled icon packs are available and shortcodes preserve icon families and variants', () => {
-  const { availablePackIcons, packIconSvg } = module.exports;
+test('verified artwork renders and shortcodes preserve icon families and variants', () => {
+  const { availablePackIcons } = module.exports;
   const allIcons = availablePackIcons();
   assert.ok(allIcons.includes('phosphor-regular-star'));
   assert.ok(allIcons.includes('phosphor-fill-star'));
@@ -117,7 +248,7 @@ test('bundled icon packs are available and shortcodes preserve icon families and
 });
 
 test('Kubai variants are listed together and use distinct, theme-aware artwork', () => {
-  const { availablePackIcons, iconFamily, iconName, packIconSvg } = module.exports;
+  const { availablePackIcons, iconFamily, iconName } = module.exports;
   const ids = availablePackIcons().filter(id => iconFamily(id) === 'kubai' && iconName(id) === 'folder');
   assert.deepEqual(ids, ['kubai-folder', 'kubai-duo-folder', 'kubai-solid-folder', 'kubai-tint-folder']);
   assert.deepEqual(ids.map(catalog.shortcode), ['KuFolder', 'KuDuoFolder', 'KuSolidFolder', 'KuTintFolder']);
@@ -128,8 +259,24 @@ test('Kubai variants are listed together and use distinct, theme-aware artwork',
   assert.match(tint, /fill="var\(--vault-code-kubai-tint,currentColor\)"/);
 });
 
+test('Octicons use theme color and preserve the proportions of non-square artwork', () => {
+  const { availablePackIcons, iconFamily } = module.exports;
+  assert.equal(catalog.resolve('OcGitPullRequest'), 'octicons-git-pull-request');
+  assert.equal(iconFamily('octicons-git-pull-request'), 'octicons');
+  const standard = load(packIconSvg('octicons-git-pull-request'), { xml: true });
+  assert.equal(standard('svg').attr('fill'), 'currentColor');
+  assert.equal(standard('svg').attr('viewBox'), '0 0 16 16');
+  const wide = load(packIconSvg('octicons-feed-issue-reopen'), { xml: true });
+  assert.equal(wide('g').attr('transform'), 'translate(0.000000 0.470588) scale(0.941176)');
+  assert.ok(wide('g > path').length);
+  const ids = new Set(availablePackIcons());
+  for (const omitted of ['lockup-github', 'logo-github', 'mark-github', 'logo-gist', 'bookmark-filled']) {
+    assert.ok(!ids.has('octicons-' + omitted), omitted);
+  }
+});
+
 test('each rendered copy of a Kubai icon resolves masks within its own SVG', () => {
-  const { packIconSvg, scopeKubaiMasks } = module.exports;
+  const { scopeKubaiMasks } = module.exports;
   function render(id) {
     const $ = load(packIconSvg(id), { xml: true });
     scopeKubaiMasks({
