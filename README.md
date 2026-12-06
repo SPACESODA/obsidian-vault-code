@@ -1,8 +1,8 @@
 # Vault Code
 
-<h3 align="center" style="color: #3b82f6; margin: 1rem 0; "><strong>Vault Code turns Obsidian into a workspace for notes, code, and files.</strong></h3>
+<h3 align="center" style="color: #3b82f6; margin: 1rem 0; "><strong>A workspace for your notes, code, and project files.</strong></h3>
 
-Keep your notes and the files they go with in one place. Use Vault Code to plan a project on a Kanban board, search across your vault, or open a data table, diagram, or script right beside your notes.
+**Vault Code** is an Obsidian plugin that turns your vault into a workspace for notes, code, and files. Plan on Kanban boards, view hidden files, edit code, view HTML, SVG and data, review Git diffs, and chat with AI in one place.
 
 ![Vault Code editor and HTML preview in Obsidian](docs/assets/vc-code-editing-gh.jpg)
 
@@ -23,9 +23,9 @@ Keep your notes and the files they go with in one place. Use Vault Code to plan 
 
 ## What you can do
 
-### 🗂️ Plan with Kanban boards
+### 🗂️ Turn project folders into Kanban boards
 
-Give a project a visual overview with columns like To do, In progress, and Done. Right-click a folder in the File explorer and choose **Open as Kanban** to use its subfolders as columns.
+Right-click a project folder in the File explorer and choose **Open as Kanban**. Subfolders become columns, and notes and nested folders become cards. Use the structure you already have or add columns like To do, In progress, and Done.
 
 * Drag cards between columns to move their notes or folders in the vault.
 * Edit titles and descriptions on note cards, tick checklist items, and see cover images at a glance.
@@ -33,7 +33,7 @@ Give a project a visual overview with columns like To do, In progress, and Done.
 
 ### 🎨 Make files and folders easier to spot
 
-Right-click a file, folder, or Kanban card and choose **Change icon**. Built-in icons and emoji work offline and can appear in the File explorer, on tabs, and beside titles.
+Right-click a file, folder, or Kanban card and choose **Change icon**. Built-in icons and emoji work offline. You can see your choices in the File explorer, on tabs, and beside titles.
 
 * Type `:` followed by a name to insert an icon or emoji in a note or Kanban card description.
 * Already using Iconize? Preview and import your existing icons from **Settings → Vault Code → Icons**.
@@ -45,7 +45,7 @@ Scripts, styles, and config files open right next to your notes.
 * **170+ file extensions supported**: Python, JavaScript, TypeScript, Rust, Go, SQL, HTML, CSS, JSON, YAML, and more.
 * **Markdown source**: Right-click a `.md` file and choose **Edit in code editor**, or click `</>` in the tab header. Handy for frontmatter, tables, and regex edits.
 * **Familiar controls**: Line numbers, bracket matching, code folding, line duplication, commenting, and go-to-line.
-* **Feels native**: Built on Obsidian's editor engine, so it wears your theme, font size, and light or dark mode.
+* **Fits your workspace**: The editor follows your theme, font size, and light or dark mode.
 
 ### 👁️ See your hidden dotfiles and configs
 
@@ -60,7 +60,7 @@ Switch between code and preview with the **Preview** button or **Toggle code / p
 * Render HTML, SVG, and MJML, including linked styles and images.
 * View Mermaid diagrams, JSON, CSV/TSV, JSONL/NDJSON, and diff/patch files.
 * Edit supported table cells with **Apply** or **Cancel**. Invalid or ambiguous data stays read-only.
-* Open saved website shortcuts (`.webloc`) in Obsidian’s **Web Viewer** when enabled, or in your default browser otherwise.
+* Open saved website shortcuts (`.webloc`) in **Web Viewer** when it’s enabled, or in your default browser.
 
 ### 🔍 Find & replace
 
