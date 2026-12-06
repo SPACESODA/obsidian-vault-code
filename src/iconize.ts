@@ -138,7 +138,7 @@ export function prependPathIcon(app: App, parent: HTMLElement, icon: { name: str
 	const span = createSpan({ cls: "vault-code-kanban-icon", attr: { "aria-hidden": "true", "data-icon": icon.name } });
 	const svg = iconSvg(api, parent.doc, icon.name);
 	if (svg) span.appendChild(svg);
-	else if (/^\p{Extended_Pictographic}/u.test(icon.name)) span.setText(icon.name);
+	else if (/^\p{Extended_Pictographic}/u.test(icon.name)) span.createSpan({ cls: "vault-code-icon-emoji", text: icon.name });
 	else return false;
 	if (icon.color) span.setCssProps({ color: icon.color });
 	parent.prepend(span);

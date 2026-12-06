@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import { load } from 'cheerio';
 import { build } from 'esbuild';
 
 const { outputFiles } = await build({
@@ -83,12 +84,13 @@ test('selecting native emoji replaces the trigger with the glyph in one editor t
   assert.deepEqual(remembered, ['🍎']);
 });
 
-test('bundled icon packs are available and shortcodes preserve icon families and Phosphor styles', () => {
+test('bundled icon packs are available and shortcodes preserve icon families and variants', () => {
   const { availablePackIcons, packIconSvg } = module.exports;
   const allIcons = availablePackIcons();
   assert.ok(allIcons.includes('phosphor-regular-star'));
   assert.ok(allIcons.includes('phosphor-fill-star'));
   assert.ok(allIcons.includes('hugeicons-apple'));
+  assert.ok(allIcons.includes('kubai-folder'));
   for (const icon of allIcons) {
     const shortcode = catalog.shortcode(icon);
     assert.ok(/^\w{1,64}$/.test(shortcode), icon);
@@ -97,9 +99,51 @@ test('bundled icon packs are available and shortcodes preserve icon families and
   assert.equal(catalog.resolve('PhStar'), 'phosphor-regular-star');
   assert.equal(catalog.resolve('PhFillStar'), 'phosphor-fill-star');
   assert.equal(catalog.resolve('HuApple'), 'hugeicons-apple');
+  assert.equal(catalog.resolve('KuFolder'), 'kubai-folder');
+  assert.equal(module.exports.iconFamily('kubai-folder'), 'kubai');
+  assert.match(packIconSvg('kubai-folder'), /stroke="currentColor"/);
   assert.notEqual(packIconSvg('phosphor-regular-star'), packIconSvg('phosphor-fill-star'));
   assert.match(packIconSvg('hugeicons-apple'), /stroke="currentColor"/);
   assert.equal(packIconSvg('hugeicons-does-not-exist'), undefined);
+});
+
+test('Kubai variants are listed together and use distinct, theme-aware artwork', () => {
+  const { availablePackIcons, iconFamily, iconName, packIconSvg } = module.exports;
+  const ids = availablePackIcons().filter(id => iconFamily(id) === 'kubai' && iconName(id) === 'folder');
+  assert.deepEqual(ids, ['kubai-folder', 'kubai-duo-folder', 'kubai-solid-folder', 'kubai-tint-folder']);
+  assert.deepEqual(ids.map(catalog.shortcode), ['KuFolder', 'KuDuoFolder', 'KuSolidFolder', 'KuTintFolder']);
+  const [outline, duo, solid, tint] = ids.map(packIconSvg);
+  assert.equal(new Set([outline, duo, solid, tint]).size, ids.length);
+  assert.match(duo, /stroke="var\(--vault-code-kubai-light,currentColor\)"/);
+  assert.match(solid, /fill="currentColor"/);
+  assert.match(tint, /fill="var\(--vault-code-kubai-tint,currentColor\)"/);
+});
+
+test('each rendered copy of a Kubai icon resolves masks within its own SVG', () => {
+  const { packIconSvg, scopeKubaiMasks } = module.exports;
+  function render(id) {
+    const $ = load(packIconSvg(id), { xml: true });
+    scopeKubaiMasks({
+      querySelectorAll(selector) {
+        return $(selector).toArray().map(element => ({
+          get id() { return $(element).attr('id'); },
+          set id(id) { $(element).attr('id', id); },
+          getAttribute: name => $(element).attr(name),
+          setAttribute: (name, value) => { $(element).attr(name, value); },
+        }));
+      },
+    });
+    const ids = $('mask').toArray().map(element => $(element).attr('id'));
+    const references = $('g[mask]').toArray().map(element => $(element).attr('mask'));
+    assert.ok(ids.length && references.length);
+    for (const reference of references) assert.ok(ids.some(id => reference === `url(#${id})`));
+    return ids;
+  }
+  for (const prefix of ['kubai-', 'kubai-duo-', 'kubai-solid-', 'kubai-tint-']) {
+    const id = prefix + 'alarm-clock-off';
+    const first = new Set(render(id));
+    assert.ok(render(id).every(id => !first.has(id)));
+  }
 });
 
 test('Iconize migration previews compatible paths and colors without overwriting assigned icons', () => {

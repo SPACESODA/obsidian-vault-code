@@ -1,17 +1,18 @@
 // Generate the bundled icon catalog from the unpacked npm releases.
-// Usage: node scripts/build-icon-packs.mjs <@phosphor-icons/core package dir> <@hugeicons/core-free-icons package dir>
+// Usage: node scripts/build-icon-packs.mjs <phosphor dir> <hugeicons dir> <kubai-icons-static dir> <kubai-icons dir>
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { load } from "cheerio";
 
-const [phosphorDir, hugeiconsDir] = process.argv.slice(2).map(path => resolve(path));
-assert.ok(phosphorDir && hugeiconsDir, "Both unpacked package directories are required");
+const [phosphorDir, hugeiconsDir, kubaiDir, kubaiCoreDir] = process.argv.slice(2).map(path => resolve(path));
+assert.ok(phosphorDir && hugeiconsDir && kubaiDir && kubaiCoreDir, "All four unpacked package directories are required");
 
 const require = createRequire(import.meta.url);
-const packVersions = [phosphorDir, hugeiconsDir].map(path => JSON.parse(readFileSync(resolve(path, "package.json"), "utf8")).version);
+const packVersions = [phosphorDir, hugeiconsDir, kubaiDir, kubaiCoreDir].map(path => JSON.parse(readFileSync(resolve(path, "package.json"), "utf8")).version);
 const chunkSize = 24;
 const read = (dir, path) => readFileSync(resolve(dir, path), "utf8");
 const toKebab = value => value.replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2").replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
@@ -59,6 +60,81 @@ function hugeicons() {
 	});
 }
 
+const svgNumber = /^-?\d+(?:\.\d+)?$/;
+const kubaiMaskId = /^l-(?:[mt]\d+|c\d+-\d+)$/;
+const kubaiMaskRef = /^url\(#(l-(?:[mt]\d+|c\d+-\d+))\)$/;
+// lineStill writes literal colors. Generate with a known accent and map its
+// derived tones back to theme-aware colors without changing mask paints.
+const kubaiAccent = "#123456";
+const kubaiColors = {
+	[kubaiAccent]: "currentColor",
+	"#9BAAB8": "var(--vault-code-kubai-light,currentColor)",
+	"#D0D6DD": "var(--vault-code-kubai-tint,currentColor)",
+};
+const kubaiAttributes = {
+	path: {
+		d: safePath, fill: /^(?:none|currentColor|#000|#fff)$/, stroke: /^(?:currentColor|#000|#fff)$/,
+		"fill-rule": /^evenodd$/,
+		"stroke-width": svgNumber, "stroke-linecap": /^(?:round|butt)$/, "stroke-linejoin": /^round$/,
+		transform: /^(?:(?:translate|scale|rotate|matrix)\([-\d. ,]+\) ?)+$/,
+	},
+	mask: { id: kubaiMaskId, maskUnits: /^userSpaceOnUse$/, x: svgNumber, y: svgNumber, width: svgNumber, height: svgNumber },
+	rect: { x: svgNumber, y: svgNumber, width: svgNumber, height: svgNumber, fill: /^#fff$/ },
+	g: { mask: kubaiMaskRef },
+	defs: {},
+};
+
+function kubaiShapes(markup, file) {
+	const $ = load(markup, { xml: true });
+	const svg = $("svg");
+	assert.equal(svg.length, 1, file);
+	assert.equal(svg.attr("viewBox"), "0 0 24 24", file);
+	const masks = new Set();
+	const references = new Set();
+	function serialize(element) {
+		assert.ok(Object.hasOwn(kubaiAttributes, element.name), file + ": " + element.name);
+		const allowed = kubaiAttributes[element.name];
+		const attributes = Object.entries(element.attribs).map(([name, value]) => {
+			const paint = (name === "fill" || name === "stroke") && Object.hasOwn(kubaiColors, value);
+			assert.ok(Object.hasOwn(allowed, name) && (paint || allowed[name].test(value)), file + ": " + name);
+			if (name === "id") {
+				assert.ok(!masks.has(value), file + ": duplicate mask ID " + value);
+				masks.add(value);
+			}
+			if (name === "mask") references.add(kubaiMaskRef.exec(value)[1]);
+			return ' ' + name + '="' + (paint ? kubaiColors[value] : value) + '"';
+		}).join("");
+		const children = $(element).children().toArray().map(serialize).join("");
+		return children ? "<" + element.name + attributes + ">" + children + "</" + element.name + ">" : "<" + element.name + attributes + "/>";
+	}
+	const shapes = svg.children().toArray().map(serialize).join("");
+	assert.ok(shapes && [...references].every(id => masks.has(id)), file);
+	return shapes;
+}
+
+async function kubaiPacks() {
+	assert.equal(packVersions[2], packVersions[3], "Kubai's SVG and core packages must use matching versions");
+	const directory = resolve(kubaiDir, "svg-line");
+	const { lineStill } = await import(pathToFileURL(resolve(kubaiCoreDir, "dist/line.js")).href);
+	const variants = ["line-duo", "fill", "solid-tint"];
+	const outlines = [];
+	const variantEntries = [];
+	for (const file of readdirSync(directory).filter(file => file.endsWith(".svg"))) {
+		const name = file.slice(0, -4);
+		assert.ok(!/^(?:duo|solid|tint)-/.test(name), "Reserved Kubai variant prefix: " + name);
+		outlines.push([name, kubaiShapes(read(directory, file), file)]);
+		const moduleUrl = pathToFileURL(resolve(kubaiCoreDir, "dist/line/icons", name + ".js"));
+		const { default: icon } = await import(moduleUrl.href);
+		// Keep each icon's variants in the same chunk so gzip can share geometry.
+		const shapes = variants.map(variant => {
+			const markup = lineStill(icon.line, { variant, color: kubaiAccent, id: "l" });
+			return kubaiShapes(markup, file + " (" + variant + ")");
+		});
+		variantEntries.push([name, shapes]);
+	}
+	return [["KUBAI_DATA", outlines], ["KUBAI_VARIANT_DATA", variantEntries]];
+}
+
 function encode(entries) {
 	entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 	const names = entries.map(([name]) => name);
@@ -66,7 +142,7 @@ function encode(entries) {
 	assert.equal(new Set(names).size, names.length, "Duplicate icon names");
 	const chunks = [];
 	for (let i = 0; i < entries.length; i += chunkSize) {
-		const data = JSON.stringify(entries.slice(i, i + chunkSize).map(([, svg]) => svg));
+		const data = JSON.stringify(entries.slice(i, i + chunkSize).flatMap(([, svg]) => svg));
 		chunks.push(gzipSync(data, { level: 9 }).toString("base64"));
 	}
 	return [names.join(" "), chunks];
@@ -77,6 +153,7 @@ const packs = [
 	["PHOSPHOR_REGULAR_DATA", phosphor("regular")],
 	["PHOSPHOR_FILL_DATA", phosphor("fill")],
 	["HUGEICONS_DATA", hugeicons()],
+	...await kubaiPacks(),
 ];
 const generated = [
 	"/*!",
@@ -86,6 +163,9 @@ const generated = [
 	" *",
 	" * @hugeicons/core-free-icons@" + packVersions[1],
 	license(hugeiconsDir, "LICENSE.md"),
+	" *",
+	" * kubai-icons-static and kubai-icons@" + packVersions[2],
+	license(kubaiDir, "LICENSE"),
 	" *",
 	" * fflate",
 	license(resolve("node_modules/fflate"), "LICENSE"),

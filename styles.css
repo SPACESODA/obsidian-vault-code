@@ -5060,9 +5060,10 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 	justify-content: center;
 }
 .vault-code-kanban-card-title > .vault-code-kanban-folder-icon { color: var(--text-faint); }
-.vault-code-kanban :is(.vault-code-kanban-icon, .vault-code-note-icon):has(> svg) {
-	/* With a block SVG, the slot's baseline is its bottom edge. Center it on the font's capital letters. */
+.vault-code-kanban :is(.vault-code-kanban-icon, .vault-code-note-icon):has(> svg, > .vault-code-icon-emoji) {
+	/* Use the slot's bottom edge as the baseline and center the icon on the capital letters. */
 	display: inline-block;
+	position: relative;
 	inline-size: 1em;
 	block-size: 1em;
 	vertical-align: -0.14em;
@@ -5077,6 +5078,22 @@ body.vault-code-ignore-loading .nav-files-container { visibility: hidden; }
 }
 .vault-code-kanban :is(.vault-code-kanban-icon, .vault-code-note-icon, .vault-code-title-icon-button) > svg[data-vault-code-icon-family="hugeicons"] {
 	transform: scale(1.06);
+}
+.vault-code-kanban :is(.vault-code-kanban-icon, .vault-code-note-icon, .vault-code-title-icon-button) > svg[data-vault-code-icon-family="kubai"] {
+	transform: scale(1.1);
+}
+.vault-code-kanban .vault-code-title-icon-button:has(> .vault-code-icon-emoji) {
+	position: relative;
+}
+.vault-code-kanban :is(.vault-code-kanban-icon, .vault-code-note-icon, .vault-code-title-icon-button) > .vault-code-icon-emoji {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji, sans-serif;
+	font-size: 0.9em;
+	font-weight: normal;
+	line-height: 1;
 }
 .vault-code-kanban button.vault-code-kanban-column-title:hover,
 .vault-code-kanban button.vault-code-kanban-card-title:hover { color: var(--text-accent); }
@@ -5830,6 +5847,10 @@ body:not(.native-scrollbars) .vault-code-kanban-menu-list::-webkit-scrollbar-thu
 }
 
 /* Vault icons */
+.svg-icon[data-vault-code-icon-family="kubai"] {
+	--vault-code-kubai-light: color-mix(in srgb, currentColor 42%, var(--background-primary));
+	--vault-code-kubai-tint: color-mix(in srgb, currentColor 20%, var(--background-primary));
+}
 .vault-code-note-icon,
 .vault-code-explorer-icon,
 .vault-code-tab-icon,

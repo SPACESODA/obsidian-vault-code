@@ -1,29 +1,38 @@
 import { gunzipSync, strFromU8 } from "fflate";
-import { HUGEICONS_DATA, ICON_PACK_CHUNK_SIZE, PHOSPHOR_FILL_DATA, PHOSPHOR_REGULAR_DATA } from "./icon-pack-data";
+import { HUGEICONS_DATA, ICON_PACK_CHUNK_SIZE, KUBAI_DATA, KUBAI_VARIANT_DATA, PHOSPHOR_FILL_DATA, PHOSPHOR_REGULAR_DATA } from "./icon-pack-data";
 
-export type IconFamily = "lucide" | "phosphor" | "hugeicons" | "emoji";
+export type IconFamily = "lucide" | "phosphor" | "hugeicons" | "kubai" | "emoji";
 
 type PackData = readonly [string, readonly string[]];
 
 interface Pack {
-	family: "phosphor" | "hugeicons";
+	family: Exclude<IconFamily, "lucide" | "emoji">;
 	prefix: string;
 	code: string;
 	label: string;
-	fill?: boolean;
+	variant?: string;
+	variantIndex?: number;
 	data: PackData;
 	viewBox: number;
 	shapeAttributes: string;
 }
 
-const packs: readonly Pack[] = [
+const otherPacks: readonly Pack[] = [
 	{ family: "phosphor", prefix: "phosphor-regular-", code: "Ph", label: "Phosphor Regular", data: PHOSPHOR_REGULAR_DATA, viewBox: 256, shapeAttributes: 'fill="currentColor"' },
-	{ family: "phosphor", prefix: "phosphor-fill-", code: "PhFill", label: "Phosphor Fill", fill: true, data: PHOSPHOR_FILL_DATA, viewBox: 256, shapeAttributes: 'fill="currentColor"' },
+	{ family: "phosphor", prefix: "phosphor-fill-", code: "PhFill", label: "Phosphor Fill", variant: "Fill", data: PHOSPHOR_FILL_DATA, viewBox: 256, shapeAttributes: 'fill="currentColor"' },
 	{ family: "hugeicons", prefix: "hugeicons-", code: "Hu", label: "Hugeicons", data: HUGEICONS_DATA, viewBox: 24, shapeAttributes: 'fill="none"' },
 ];
+const kubaiOutline: Pack = { family: "kubai", prefix: "kubai-", code: "Ku", label: "Kubai Outline", data: KUBAI_DATA, viewBox: 24, shapeAttributes: 'fill="none"' };
+const kubaiVariants: readonly Pack[] = [
+	{ ...kubaiOutline, prefix: "kubai-duo-", code: "KuDuo", label: "Kubai Line Two-tone", variant: "Duo", variantIndex: 0, data: KUBAI_VARIANT_DATA },
+	{ ...kubaiOutline, prefix: "kubai-solid-", code: "KuSolid", label: "Kubai Solid", variant: "Solid", variantIndex: 1, data: KUBAI_VARIANT_DATA },
+	{ ...kubaiOutline, prefix: "kubai-tint-", code: "KuTint", label: "Kubai Solid Tint", variant: "Tint", variantIndex: 2, data: KUBAI_VARIANT_DATA },
+];
+const packs = [...otherPacks, ...kubaiVariants, kubaiOutline];
+const kubaiBrowseOrder = [kubaiOutline, ...kubaiVariants];
 
 const MAX_CACHED_CHUNKS = 10;
-const indexes = new Map<Pack, Map<string, number>>();
+const indexes = new Map<PackData, Map<string, number>>();
 const shortcodes = new Map<Pack, Map<string, string>>();
 const chunks = new Map<string, string[]>();
 
@@ -32,10 +41,10 @@ function packFor(id: string): Pack | undefined {
 }
 
 function indexFor(pack: Pack): Map<string, number> {
-	let index = indexes.get(pack);
+	let index = indexes.get(pack.data);
 	if (!index) {
 		index = new Map(pack.data[0].split(" ").map((name, i) => [name, i]));
-		indexes.set(pack, index);
+		indexes.set(pack.data, index);
 	}
 	return index;
 }
@@ -45,7 +54,10 @@ function codeName(name: string): string {
 }
 
 export function availablePackIcons(): string[] {
-	return packs.flatMap(pack => Array.from(indexFor(pack).keys(), name => pack.prefix + name));
+	return [
+		...otherPacks.flatMap(pack => Array.from(indexFor(pack).keys(), name => pack.prefix + name)),
+		...Array.from(indexFor(kubaiOutline).keys()).flatMap(name => kubaiBrowseOrder.map(pack => pack.prefix + name)),
+	];
 }
 
 export function iconFamily(id: string): IconFamily {
@@ -56,7 +68,7 @@ export function iconFamilyLabel(id: string): string {
 	return id.startsWith("lucide-") ? "Lucide" : packFor(id)?.label ?? "Emoji";
 }
 
-const iconFamilyTags = { lucide: "Li", phosphor: "Ph", hugeicons: "Hu" };
+const iconFamilyTags = { lucide: "Li", phosphor: "Ph", hugeicons: "Hu", kubai: "Ku" };
 
 export function appendIconTags(element: HTMLElement, id: string, emojiLabel = "Emoji"): void {
 	const family = iconFamily(id);
@@ -65,7 +77,8 @@ export function appendIconTags(element: HTMLElement, id: string, emojiLabel = "E
 		attr: { role: "img", "aria-label": family === "emoji" ? emojiLabel : iconFamilyLabel(id) },
 	});
 	tags.createSpan({ cls: "vault-code-icon-tag", text: family === "emoji" ? emojiLabel : iconFamilyTags[family] });
-	if (packFor(id)?.fill) tags.createSpan({ cls: "vault-code-icon-tag", text: "Fill" });
+	const variant = packFor(id)?.variant;
+	if (variant) tags.createSpan({ cls: "vault-code-icon-tag", text: variant });
 }
 
 export function iconName(id: string): string | undefined {
@@ -101,7 +114,7 @@ export function packIconSvg(id: string): string | undefined {
 	const index = indexFor(pack).get(id.slice(pack.prefix.length));
 	if (index === undefined) return;
 	const block = Math.floor(index / ICON_PACK_CHUNK_SIZE);
-	const key = pack.prefix + block;
+	const key = (pack.variantIndex === undefined ? pack.prefix : "kubai-variants-") + block;
 	let chunk = chunks.get(key);
 	if (chunk) chunks.delete(key);
 	else {
@@ -115,7 +128,20 @@ export function packIconSvg(id: string): string | undefined {
 		}
 	}
 	chunks.set(key, chunk);
-	const shapes = chunk[index % ICON_PACK_CHUNK_SIZE];
+	const slot = index % ICON_PACK_CHUNK_SIZE;
+	const shapes = chunk[pack.variantIndex === undefined ? slot : slot * kubaiVariants.length + pack.variantIndex];
 	return shapes && '<svg xmlns="http://www.w3.org/2000/svg" class="svg-icon" viewBox="0 0 ' + pack.viewBox + ' ' + pack.viewBox
 		+ '" aria-hidden="true" data-vault-code-icon-family="' + pack.family + '" ' + pack.shapeAttributes + '>' + shapes + '</svg>';
+}
+
+export function scopeKubaiMasks(svg: Element): void {
+	const masks = svg.querySelectorAll("mask[id]");
+	if (!masks.length) return;
+	// SVG mask URLs resolve document-wide, including across separate inline SVGs.
+	const prefix = "vault-code-" + crypto.randomUUID() + "-";
+	for (const mask of masks) mask.id = prefix + mask.id;
+	for (const group of svg.querySelectorAll("g[mask]")) {
+		const reference = group.getAttribute("mask") ?? "";
+		group.setAttribute("mask", reference.replace(/^url\(#/, "url(#" + prefix));
+	}
 }

@@ -10,7 +10,7 @@ import { DEFAULT_ICON_PREFERENCES, ICON_SHORTCODE_DELIMITER, hasIconAssignment, 
 import { refreshVaultIcons, vaultIconsEditor } from "./vault-icons-editor";
 import type { VaultIconStore } from "./vault-icon-store";
 import { VaultIconSuggest } from "./vault-icon-suggest";
-import { appendIconTags, availablePackIcons, iconFamily, iconFamilyLabel, iconName, packIconSvg, type IconFamily } from "./icon-packs";
+import { appendIconTags, availablePackIcons, iconFamily, iconFamilyLabel, iconName, packIconSvg, scopeKubaiMasks, type IconFamily } from "./icon-packs";
 
 const nativeEmoji = new Map([
 	["📁", "folder"], ["📝", "memo"], ["⭐", "star"], ["📌", "pushpin"],
@@ -67,7 +67,7 @@ class IconPicker extends SuggestModal<string> {
 	}
 
 	private addFamilyFilter(): void {
-		const families = { all: t("iconsAllSets"), lucide: "Lucide", phosphor: "Phosphor", hugeicons: "Hugeicons", emoji: t("iconsEmoji") };
+		const families = { all: t("iconsAllSets"), lucide: "Lucide", phosphor: "Phosphor", hugeicons: "Hugeicons", kubai: "Kubai", emoji: t("iconsEmoji") };
 		const button = this.modalEl.createEl("button", {
 			cls: "vault-code-icon-picker-filter",
 			attr: { type: "button", "aria-haspopup": "menu", "aria-expanded": "false" },
@@ -517,7 +517,11 @@ export class VaultIcons extends Component {
 					const oldest = this.packGlyphs.keys().next();
 					if (!oldest.done) this.packGlyphs.delete(oldest.value);
 				}
-				element.appendChild(element.doc.importNode(graphics, true));
+				const glyph = element.doc.importNode(graphics, true);
+				if (graphics.getAttribute("data-vault-code-icon-family") === "kubai") scopeKubaiMasks(glyph);
+				element.appendChild(glyph);
+			} else if (this.catalog.resolve(icon.name)) {
+				element.createSpan({ cls: "vault-code-icon-emoji", text: icon.name });
 			} else element.setText(icon.name);
 		}
 		if (icon.color) element.setCssProps({ color: icon.color });
