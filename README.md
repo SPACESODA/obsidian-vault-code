@@ -29,7 +29,14 @@ Give a project a visual overview with columns like To do, In progress, and Done.
 
 * Drag cards between columns to move their notes or folders in the vault.
 * Edit titles and descriptions on note cards, tick checklist items, and see cover images at a glance.
-* Find cards with search and tag filters, and personalize the board with Iconize icons.
+* Find cards with search and tag filters. Use icons to distinguish boards, columns, and cards.
+
+### 🎨 Make files and folders easier to spot
+
+Right-click a file, folder, or Kanban card and choose **Change icon**. Built-in icons and emoji work offline and can appear in the File explorer, on tabs, and beside titles.
+
+* Type `:` followed by a name to insert an icon or emoji in a note or Kanban card description.
+* Already using Iconize? Preview and import your existing icons from **Settings → Vault Code → Icons**.
 
 ### ✏️ Edit code right where you write notes
 
@@ -53,6 +60,7 @@ Switch between code and preview with the **Preview** button or **Toggle code / p
 * Render HTML, SVG, and MJML, including linked styles and images.
 * View Mermaid diagrams, JSON, CSV/TSV, JSONL/NDJSON, and diff/patch files.
 * Edit supported table cells with **Apply** or **Cancel**. Invalid or ambiguous data stays read-only.
+* Open saved website shortcuts (`.webloc`) in Obsidian’s **Web Viewer** when enabled, or in your default browser otherwise.
 
 ### 🔍 Find & replace
 
@@ -152,7 +160,7 @@ Vault Code sends no analytics or telemetry. Network activity depends on what you
 * **Ask AI**: CLI agents contact their configured services. API and local connections send prompts, chat history, and attached note or selection context to your chosen endpoint. A loopback endpoint runs on your device; its server may also route to cloud providers.
 * **CLI installation & updates**: Contact the agent's installer or package registry.
 * **Live preview**: HTML can run JavaScript and load remote resources. Remote CSS, fonts, images, or scripts may make network requests.
-* **External links**: Settings links open in your default browser.
+* **External links**: Settings links open in your default browser. Website shortcuts load the destination in Web Viewer or your browser.
 
 ---
 
