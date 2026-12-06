@@ -9,9 +9,10 @@ A workspace for your notes, code, and project files.
 - GitHub repo About
 - Short description on Obsidian Community
 - Cannot include the name "Obsidian"
+- Cannot start with the plugin name
 
 ```
-Vault Code turns your vault into a workspace for notes, code, and files. Plan on Kanban boards, view hidden files, edit code, view HTML, SVG and data, review Git diffs, and chat with AI in one place.
+Turn your vault into a workspace for notes, code, and files. Plan on Kanban boards, view hidden files, edit code, view HTML, SVG and data, review Git diffs, and chat with AI in one place.
 ```
 (limit: 200)
 
