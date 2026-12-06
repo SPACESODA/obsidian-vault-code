@@ -1,6 +1,6 @@
 {
   "name": "obsidian-vault-code",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "description": "Vault Code turns your vault into a workspace for notes, code, and files. Plan on Kanban boards, view hidden files, edit code, view HTML, SVG and data, review Git diffs, and chat with AI in one place.",
   "main": "main.js",
   "type": "module",
