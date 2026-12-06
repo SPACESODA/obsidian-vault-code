@@ -43,6 +43,7 @@ class IconPicker extends SuggestModal<string> {
 	private familyMenu?: Menu;
 	private readonly browse: PickerIcon[];
 	constructor(app: App, private svgIcons: ReadonlyMap<string, PickerIcon>, recent: string[], private resolve: (name: string) => string | undefined,
+		private shortcode: (name: string) => string | undefined,
 		private draw: (element: HTMLElement, icon: VaultIcon) => void, private choose: (icon: VaultIcon) => void,
 		current?: VaultIcon, private changeColor?: (color: string) => void) {
 		super(app);
@@ -226,7 +227,9 @@ class IconPicker extends SuggestModal<string> {
 		if (label) icon.setAttribute("aria-hidden", "true");
 		this.draw(icon, { name });
 		if (label) element.createSpan({ cls: "vault-code-icon-picker-label", text: label });
-		appendIconTags(element, name, t("iconsEmoji"));
+		const code = this.shortcode(name);
+		const tooltip = code && ICON_SHORTCODE_DELIMITER + code + ICON_SHORTCODE_DELIMITER;
+		appendIconTags(element, name, t("iconsEmoji"), tooltip);
 	}
 
 	onChooseSuggestion(name: string): void {
@@ -254,6 +257,7 @@ export class VaultIcons extends Component {
 	private importOpening = false;
 	private importModal?: Modal;
 	private picker?: IconPicker;
+	private noteSuggestions?: VaultIconSuggest;
 
 	constructor(private plugin: Plugin, private settings: VaultIconSettings, private store: VaultIconStore, private save: () => Promise<void>) { super(); }
 
@@ -282,12 +286,13 @@ export class VaultIcons extends Component {
 			opened: view => this.editors.add(view),
 			closed: view => this.editors.delete(view),
 		}));
-		this.plugin.registerEditorSuggest(new VaultIconSuggest(this.app, () => this.pickerIds(), id => this.catalog.shortcode(id),
+		this.noteSuggestions = new VaultIconSuggest(this.app, () => this.pickerIds(), id => this.catalog.shortcode(id),
 			(element, icon) => this.draw(element, { name: icon }),
 			() => this.active(), icon => {
 				this.settings.recent = rememberIcon(this.settings.recent, icon);
 				void this.persist();
-			}));
+			});
+		this.plugin.registerEditorSuggest(this.noteSuggestions);
 		this.plugin.addCommand({
 			id: "insert-vault-icon",
 			name: t("iconsInsert"),
@@ -374,6 +379,10 @@ export class VaultIcons extends Component {
 		else renderIconShortcodes(this.app, root);
 	}
 
+	suggestKanbanIcons(input: HTMLTextAreaElement, scope: Scope) {
+		return this.active() ? this.noteSuggestions?.attachDescription(input, scope) : undefined;
+	}
+
 	refreshKanbanLinks(root: HTMLElement, source: string, paths: ReadonlySet<string>): void {
 		if (this.active()) this.renderLinks(root, source, paths);
 	}
@@ -415,7 +424,7 @@ export class VaultIcons extends Component {
 			setName: iconFamilyLabel(id).toLowerCase(),
 		}]));
 		const picker = new IconPicker(this.app, this.pickerIcons, this.settings.recent.filter(name => !!this.catalog.resolve(name)),
-			name => this.catalog.resolve(name), (element, icon) => this.draw(element, icon), icon => {
+			name => this.catalog.resolve(name), name => this.catalog.shortcode(name), (element, icon) => this.draw(element, icon), icon => {
 				if (!this.active()) return;
 				this.settings.recent = rememberIcon(this.settings.recent, icon.name);
 				choose(icon);

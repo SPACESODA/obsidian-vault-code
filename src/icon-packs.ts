@@ -70,11 +70,11 @@ export function iconFamilyLabel(id: string): string {
 
 const iconFamilyTags = { lucide: "Li", phosphor: "Ph", hugeicons: "Hu", kubai: "Ku" };
 
-export function appendIconTags(element: HTMLElement, id: string, emojiLabel = "Emoji"): void {
+export function appendIconTags(element: HTMLElement, id: string, emojiLabel = "Emoji", tooltip?: string): void {
 	const family = iconFamily(id);
 	const tags = element.createSpan({
 		cls: "vault-code-icon-tags",
-		attr: { role: "img", "aria-label": family === "emoji" ? emojiLabel : iconFamilyLabel(id) },
+		attr: { role: "img", "aria-label": tooltip ?? (family === "emoji" ? emojiLabel : iconFamilyLabel(id)) },
 	});
 	tags.createSpan({ cls: "vault-code-icon-tag", text: family === "emoji" ? emojiLabel : iconFamilyTags[family] });
 	const variant = packFor(id)?.variant;

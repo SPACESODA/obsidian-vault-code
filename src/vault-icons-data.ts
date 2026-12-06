@@ -17,7 +17,7 @@ export const DEFAULT_ICON_PREFERENCES: Pick<VaultIconSettings, "titlePosition"> 
 	titlePosition: "above",
 };
 
-const RECENT_LIMIT = 5;
+const RECENT_LIMIT = 12;
 const canonical = (value: string) => value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
 const emoji = /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})*)*)$/u;
 const color = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
@@ -63,6 +63,13 @@ export function iconSuggestionQuery(line: string, cursor: number): { start: numb
 	const suffix = /^[a-z0-9_-]{1,64}/i.exec(line.slice(cursor, cursor + 64))?.[0] ?? "";
 	const end = cursor + suffix.length;
 	return { start, end: suffix && line.startsWith(delimiter, end) ? end + delimiter.length : cursor, query };
+}
+
+export function descriptionIconQuery(value: string, cursor: number): ReturnType<typeof iconSuggestionQuery> {
+	const from = cursor === 0 ? 0 : value.lastIndexOf("\n", cursor - 1) + 1;
+	const nextLine = value.indexOf("\n", cursor);
+	const match = iconSuggestionQuery(value.slice(from, nextLine === -1 ? undefined : nextLine), cursor - from);
+	return match && { start: from + match.start, end: from + match.end, query: match.query };
 }
 
 export interface IconSuggestion {

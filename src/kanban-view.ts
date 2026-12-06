@@ -1273,9 +1273,10 @@ export class KanbanView extends ItemView {
 		// Obsidian's keymap claims Mod+Enter (and can claim Escape) before the textarea sees them,
 		// so route both through a scope that lives only while this editor is open.
 		const scope = new Scope(this.app.scope);
+		let suggestions: ReturnType<VaultIcons["suggestKanbanIcons"]>;
 		const done = () => { if (this.inlineEditor === input) input.blur(); return false; };
 		scope.register(["Mod"], "Enter", done);
-		scope.register([], "Escape", done);
+		scope.register([], "Escape", () => suggestions?.dismiss() ? false : done());
 		this.app.keymap.pushScope(scope);
 
 		const resize = () => {
@@ -1283,6 +1284,7 @@ export class KanbanView extends ItemView {
 			input.setCssProps({ "--kanban-editor-height": `${input.scrollHeight}px` });
 		};
 		const restore = () => {
+			suggestions?.dispose();
 			this.app.keymap.popScope(scope);
 			this.inlineEditor = undefined;
 			input.remove();
@@ -1320,9 +1322,10 @@ export class KanbanView extends ItemView {
 			resize();
 		};
 		input.onkeydown = event => {
-			if (event.isComposing) return;
+			if (event.defaultPrevented || event.isComposing) return;
 			const finish = event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey);
 			if (event.key !== "Escape" && !finish) return;
+			if (event.key === "Escape" && suggestions?.dismiss()) { event.preventDefault(); return; }
 			// Escape finishes like Mod+Enter: leave the editor and keep the changes.
 			event.preventDefault();
 			event.stopPropagation();
@@ -1343,6 +1346,7 @@ export class KanbanView extends ItemView {
 				else input.focus();
 			});
 		};
+		if (multiline) suggestions = this.icons.suggestKanbanIcons(input, scope);
 		input.focus();
 	}
 

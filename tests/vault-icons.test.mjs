@@ -36,6 +36,15 @@ test('inline suggestions recognize unfinished colon shortcodes and can replace a
   }
 });
 
+test('Kanban descriptions complete only the shortcode on the current line', () => {
+  const { descriptionIconQuery } = module.exports;
+  const value = 'First :LiStar:\nUse :pin: here\nLast';
+  const start = value.indexOf(':pin:');
+  assert.deepEqual(descriptionIconQuery(value, start + 3), { start, end: start + 5, query: 'pi' });
+  assert.equal(descriptionIconQuery(value, value.indexOf('Last')), undefined);
+  assert.equal(descriptionIconQuery(value, value.indexOf('\n') + 1), undefined);
+});
+
 test('inline suggestions rank exact and prefix icon names ahead of substring matches', () => {
   const names = [
     ['lucide-map-pin', 'LiMapPin', 'mappin'],
@@ -213,9 +222,14 @@ test('removing a folder icon leaves icons on files and subfolders inside it', ()
   assert.deepEqual(assignments, { 'Folder/Subfolder': { name: '📌' }, 'Folder/Note.md': { name: '📝' } });
 });
 
-test('recents stay unique and limited to five, and escaped shortcodes stay literal', () => {
-  assert.deepEqual(rememberIcon(['a', 'b', 'c', 'd', 'e'], 'd'), ['d', 'a', 'b', 'c', 'e']);
-  assert.deepEqual(rememberIcon(['a', 'b', 'c', 'd', 'e'], 'f'), ['f', 'a', 'b', 'c', 'd']);
+test('recents stay unique and limited to twelve when picked or restored', () => {
+  const recent = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+  assert.deepEqual(rememberIcon(recent, 'd'), ['d', ...recent.filter(icon => icon !== 'd')]);
+  assert.deepEqual(rememberIcon(recent, 'm'), ['m', ...recent.slice(0, 11)]);
+  assert.deepEqual(normalizeVaultIcons({ recent: ['a', ...recent, 'm'] }).recent, recent);
+});
+
+test('escaped shortcodes stay literal', () => {
   assert.deepEqual(noteIconShortcodes(String.raw`\:LiSofa: \\:LiSofa:`), [{ index: 12, length: 8, name: 'LiSofa' }]);
 });
 
