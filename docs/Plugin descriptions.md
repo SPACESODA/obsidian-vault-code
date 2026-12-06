@@ -1,23 +1,26 @@
 # Tagline
 
 ```
-Vault Code turns Obsidian into a workspace for notes, code, and files.
+A workspace for your notes, code, and project files.
 ```
 
 # Short Description
 - manifest / package description
 - GitHub repo About
 - Short description on Obsidian Community
+- Cannot include the name "Obsidian"
 
 ```
-Turn your vault into a workspace for notes, code, and files. Plan on Kanban boards, view hidden files, edit code, preview HTML, SVG and data, review Git diffs, and chat with AI agents in one place.
+Vault Code turns your vault into a workspace for notes, code, and files. Plan on Kanban boards, view hidden files, edit code, view HTML, SVG and data, review Git diffs, and chat with AI in one place.
 ```
-(197 characters, limit: 200)
+(limit: 200)
 
 # Long Description
 - Longer description on Obsidian Community
+- One paragraph
+- Cannot include the name "Obsidian"
 
 ```
-Keep project files and notes together in Obsidian. Turn folders into Kanban boards, move notes and folders between columns, and add icons to make important items easier to spot. Use built-in icons and emoji offline, or bring over icons you’ve set in Iconize. Search across your vault, find recently edited files, and open hidden files and source code in the editor. Preview web pages, diagrams, and data tables, edit supported table cells, and open saved web links from .webloc files. On desktop, review Git changes or ask AI about your notes and code using your chosen provider.
+Vault Code keeps planning notes, source code, and project files in one vault. Turn an existing folder into a Kanban board, with subfolders as columns and notes and nested folders as cards. Drag a card to move its note or folder, check off tasks directly on the board, and make important cards easier to spot with icons and cover images. Open scripts, settings, and hidden files like .env and .gitignore. The code editor supports over 170 file types with syntax highlighting and code folding. Search across your vault or jump back to recent files from the sidebar. Preview web pages, diagrams, and data tables, and make quick edits to supported tables. On desktop, review Git changes or ask AI about your project using your notes and code as context.
 ```
-(579 characters, limit: 1000)
+(limit: 1000)
